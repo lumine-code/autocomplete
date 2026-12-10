@@ -98,22 +98,17 @@ describe("Autocomplete Manager integration", () => {
       expect(suggestion.text).toBe("ab");
     });
 
-    it("closes the suggestion list when saving", async () => {
-      let directory = temp.mkdirSync();
-      expect(editorView.querySelector(".autocomplete")).not.toExist();
+    it("closes the suggestion list on Save As when autosave is enabled", async () => {
+      lumine.config.set("autosave.enabled", true);
+      const filePath = path.join(temp.mkdirSync(), "completion.txt");
+      await editor.saveAs(filePath);
 
       typeText(editor, "a");
       await waitForAutocomplete(editor);
 
-      await new Promise((resolve) => {
-        editor.getBuffer().onDidSave(() => {
-          expect(editorView.querySelector(".autocomplete")).not.toExist();
-          resolve();
-        });
-
-        expect(editorView.querySelector(".autocomplete")).toExist();
-        editor.saveAs(path.join(directory, "spec", "tmp", "issue-11.js"));
-      });
+      // Keep the backing path stable so a path change cannot dismiss the list.
+      await editor.saveAs(filePath);
+      expect(editorView.querySelector(".autocomplete")).not.toExist();
     });
 
     it("does not show suggestions after a word has been confirmed", async () => {
