@@ -236,6 +236,11 @@
     }
   },
   "providedServices": {
+    "autocomplete.suggestion-list": {
+      "versions": {
+        "1.0.0": "provideAutocompleteSuggestionList"
+      }
+    },
     "autocomplete.watch-editor": {
       "versions": {
         "1.0.0": "provideAutocompleteWatchEditor"

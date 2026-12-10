@@ -51,6 +51,7 @@ See the [Autocomplete guide](docs/usage.md) for providers, matching, confirmatio
 
 ## Services
 
+- [`autocomplete.suggestion-list`](docs/autocomplete.suggestion-list.md): provided to request or dismiss suggestions in a specific watched editor.
 - [`autocomplete.watch-editor`](docs/autocomplete.watch-editor.md): provided to let other packages register an editor to be watched for autocompletion along with the set of providers to use for it.
 - [`autocomplete.provider`](docs/autocomplete.provider.md): consumed to register external suggestion providers that contribute completions.
 - [`autocomplete.inline-provider`](docs/autocomplete.inline-provider.md): consumed to request inline completions and notify providers when an edit is accepted.
