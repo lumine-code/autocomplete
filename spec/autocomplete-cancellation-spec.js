@@ -310,6 +310,21 @@ describe("Autocomplete cancellation", () => {
       expect(editor.getText()).toBe("imported\nabout");
       expectClosed();
     });
+
+    it("inserts the available completion when the details deadline expires", async () => {
+      advanceClock(199);
+      await new Promise((resolve) => process.nextTick(resolve));
+      expect(editor.getText()).toBe("a");
+
+      advanceClock(1);
+      await confirmed;
+      expect(editor.getText()).toBe("about");
+
+      await finishDetails();
+      await new Promise((resolve) => process.nextTick(resolve));
+      expect(editor.getText()).toBe("about");
+      expectClosed();
+    });
   });
 
   describe("when a commit character confirms with pending details", () => {
