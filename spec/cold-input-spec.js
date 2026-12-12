@@ -1,7 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { Range } = require("lumine");
 
 describe("typing before completion is prepared", () => {
   let editor, manager, finish, runtime;
@@ -29,7 +28,11 @@ describe("typing before completion is prepared", () => {
       getLastCursor: () => cursor,
       getBuffer: () => buffer,
       getGrammar: () => ({}),
-      getSelectedBufferRanges: () => [new Range([row, column], [row, column])],
+      captureSelectionState() {
+        const capturedRow = row;
+        const capturedColumn = column;
+        return () => row === capturedRow && column === capturedColumn;
+      },
       isReadOnly: () => false,
       isDestroyed: () => false,
       insertText(value) {

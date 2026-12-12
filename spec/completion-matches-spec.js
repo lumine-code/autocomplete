@@ -13,6 +13,48 @@ describe("Completion match ownership", () => {
   });
   afterEach(() => editor.destroy());
 
+  it("checks ordered completion ranges without copying the current selections", () => {
+    editor.setText("abcdef");
+    const first = [
+      [0, 0],
+      [0, 1],
+    ];
+    const second = [
+      [0, 3],
+      [0, 3],
+    ];
+    const primary = [
+      [0, 5],
+      [0, 5],
+    ];
+    editor.setSelectedBufferRanges([first, second, primary], { autoscroll: false });
+    const owner = requestOwner();
+    const context = owner.captureCompletionContext();
+    const copyRanges = spyOn(editor, "getSelectedBufferRanges").and.callThrough();
+
+    editor.getSelections()[0].setBufferRange(first, { reversed: true, autoscroll: false });
+    expect(owner.isCompletionContextCurrent(context)).toBeTrue();
+
+    editor.setSelectedBufferRanges([second, first, primary], { autoscroll: false });
+    expect(editor.getLastCursor()).toBe(context.cursor);
+    expect(owner.isCompletionContextCurrent(context)).toBeFalse();
+    expect(owner.isCompletionContextCurrent(context, { allowCursorMovement: true })).toBeTrue();
+    expect(copyRanges).not.toHaveBeenCalled();
+  });
+
+  it("rejects a replaced primary cursor even at the captured position", () => {
+    editor.setText("abcdef");
+    editor.setCursorBufferPosition([0, 1]);
+    editor.addCursorAtBufferPosition([0, 3]);
+    const owner = requestOwner();
+    const context = owner.captureCompletionContext();
+
+    editor.getLastSelection().destroy();
+    editor.addCursorAtBufferPosition(context.position);
+    expect(context.currentSelections()).toBeTrue();
+    expect(owner.isCompletionContextCurrent(context)).toBeFalse();
+  });
+
   it("reuses scoring for label highlights without calling the native matcher", () => {
     spyOn(lumine.tools.fuzzyMatcher, "match").and.throwError("Native rendering match");
     spyOn(lumine.tools.fuzzyMatcher, "setCandidates").and.throwError("Native ranking match");

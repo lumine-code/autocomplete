@@ -115,7 +115,7 @@ describe("the autocomplete manager bootstrap", () => {
       getBuffer: () => buffer,
       getGrammar: () => ({ scopeName: "text.plain" }),
       getLastCursor: () => cursor,
-      getSelectedBufferRanges: () => [],
+      captureSelectionState: () => () => true,
       isReadOnly: () => false,
       isDestroyed: () => false,
     };
