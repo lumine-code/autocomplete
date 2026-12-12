@@ -249,13 +249,24 @@ describe("Suggestion List Element", () => {
       expect(suggestionListElement.ol.childNodes[119].classList.contains("selected")).toBe(true);
     });
 
+    it("cancels the queued frame when a jump finishes the latest list synchronously", () => {
+      list.changeItems(itemsWith(120));
+      suggestionListElement.renderExtraItems();
+      expect(suggestionListElement.extraItemsFrame.pending).toBeTrue();
+
+      suggestionListElement.setSelectedIndex(119);
+
+      expect(suggestionListElement.ol.children.length).toBe(120);
+      expect(suggestionListElement.extraItemsFrame.pending).toBeFalse();
+    });
+
     it("drops the pending tail when the list is replaced", () => {
       list.changeItems(itemsWith(120));
       suggestionListElement.renderExtraItems();
-      expect(suggestionListElement.extraItemsFrame).not.toBeNull();
+      expect(suggestionListElement.extraItemsFrame.pending).toBeTrue();
 
       list.changeItems(itemsWith(4));
-      expect(suggestionListElement.extraItemsFrame).toBeNull();
+      expect(suggestionListElement.extraItemsFrame.pending).toBeFalse();
       expect(suggestionListElement.extraItems.length).toBe(1);
     });
 
@@ -319,12 +330,12 @@ describe("Suggestion List Element", () => {
         list.changeItems(itemsWith(120));
         suggestionListElement.moveSelectionPageDown();
         suggestionListElement.moveSelectionPageDown();
-        expect(suggestionListElement.extraItemsFrame).not.toBeNull();
+        expect(suggestionListElement.extraItemsFrame.pending).toBeTrue();
         expect(suggestionListElement.scroller.scrollTop).toBeGreaterThan(0);
 
         list.changeItems(itemsWith(4));
 
-        expect(suggestionListElement.extraItemsFrame).toBeNull();
+        expect(suggestionListElement.extraItemsFrame.pending).toBeFalse();
         expect(suggestionListElement.scroller.scrollTop).toBe(0);
         expect(suggestionListElement.scroller.scrollHeight).toBe(expectedHeight(4));
         expect(suggestionListElement.ol.children.length).toBe(3);
@@ -356,11 +367,11 @@ describe("Suggestion List Element", () => {
       it("removes the previous scroll range when the list becomes empty", () => {
         list.changeItems(itemsWith(120));
         suggestionListElement.renderExtraItems();
-        expect(suggestionListElement.extraItemsFrame).not.toBeNull();
+        expect(suggestionListElement.extraItemsFrame.pending).toBeTrue();
 
         list.changeItems([]);
 
-        expect(suggestionListElement.extraItemsFrame).toBeNull();
+        expect(suggestionListElement.extraItemsFrame.pending).toBeFalse();
         expect(suggestionListElement.ol.children.length).toBe(0);
         expect(suggestionListElement.scroller.scrollHeight).toBe(0);
         expect(suggestionListElement.scroller.scrollTop).toBe(0);
