@@ -130,8 +130,10 @@ describe("Autocomplete popup layout", () => {
     );
     try {
       show(suggestions(2));
+      expect(view.hasRendered).toBeTrue();
       await frames(2);
       expect(view.uiProps).toBeUndefined();
+      expect(view.ol.children.length).toBe(2);
       view.setSelectedIndex(1);
       expect(() => view.renderSelectedItem()).not.toThrow();
       expect(view.selectedLi.textContent).toContain("keyword1");
@@ -145,6 +147,26 @@ describe("Autocomplete popup layout", () => {
     } finally {
       readDocument.and.callThrough();
     }
+  });
+
+  it("leaves detached rows unconstrained until the editor mounts the popup", async () => {
+    view = list.suggestionListElement;
+    const items = suggestions(2);
+    items[0].description = "m".repeat(40);
+    list.changeItems(items);
+    await frames();
+    expect(view.ol.children.length).toBe(2);
+    expect(view.element.isConnected).toBeFalse();
+    expect(view.uiProps).toBeUndefined();
+    expect(view.element.style.width).toBe("");
+    expect(view.ol.style.tableLayout).toBe("");
+
+    list.show(editor, { prefix: "k" });
+    await frames();
+    expect(view.element.isConnected).toBeTrue();
+    expect(view.uiProps.itemHeight).toBeGreaterThan(0);
+    expect(view.uiProps.width).toBeGreaterThan(0);
+    expect(view.element.style.width).toBe(`${view.uiProps.width}px`);
   });
 
   it("keeps the popup and word column in place when wider deferred rows are rendered", async () => {

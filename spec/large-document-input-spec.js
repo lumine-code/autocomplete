@@ -1,4 +1,4 @@
-const { Point, Range, TextBuffer } = require("lumine");
+const { Disposable, Point, Range, TextBuffer } = require("lumine");
 
 describe("bounded autocomplete input", () => {
   let runtime, Manager;
@@ -105,29 +105,51 @@ describe("bounded autocomplete input", () => {
     }
   });
 
+  it("reevaluates the file blacklist during a silent asynchronous relocation", async () => {
+    const buffer = new TextBuffer();
+    const owner = { buffer, fileBlacklist: ["*.md"] };
+    const gate = Promise.withResolvers();
+    let name = "allowed.js";
+    buffer.setFile({
+      getPath: () => name,
+      setPath: () => gate.promise,
+      onDidChange: () => new Disposable(),
+      existsSync: () => false,
+    });
+    const blocked = () => runtime.isCurrentFileBlackListed.call(owner);
+    expect(blocked()).toBeFalse();
+    const moving = buffer.relocateFile("blocked.md");
+    try {
+      name = "blocked.md";
+      expect(blocked()).toBeTrue();
+      name = "allowed.js";
+      expect(blocked()).toBeFalse();
+    } finally {
+      gate.resolve();
+      await moving;
+      buffer.destroy();
+    }
+  });
+
   it("checks inline completion eligibility without copying the cursor list", () => {
     const InlineCompletionManager = require("../lib/inline-completion-manager");
     const editor = lumine.workspace.buildTextEditor();
     editor.setText("two cursors");
     spyOn(editor, "getGrammar").and.returnValue({});
-    const provider = {};
-    const manager = {
-      enabled: true,
-      manager: { watchedEditors: new Set([editor]) },
-      providers: new Set([{ provider }]),
-      providersFor: InlineCompletionManager.prototype.providersFor,
-    };
-    const canRequest = () => InlineCompletionManager.prototype.canRequest.call(manager, editor);
+    lumine.config.set("autocomplete.inlineCompletions", true);
+    const manager = new InlineCompletionManager({ watchedEditors: new Set([editor]) });
+    manager.register({ getInlineCompletions: () => [] });
     const readCursors = spyOn(editor, "getCursors").and.callThrough();
     try {
-      expect(canRequest()).toBeTrue();
+      expect(manager.canRequest(editor)).toBeTrue();
       expect(readCursors).not.toHaveBeenCalled();
 
       editor.addCursorAtBufferPosition([0, 3]);
       readCursors.calls.reset();
-      expect(canRequest()).toBeFalse();
+      expect(manager.canRequest(editor)).toBeFalse();
       expect(readCursors).not.toHaveBeenCalled();
     } finally {
+      manager.dispose();
       editor.destroy();
     }
   });

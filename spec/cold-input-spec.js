@@ -21,7 +21,7 @@ describe("typing before completion is prepared", () => {
     const buffer = {
       getLanguageMode: () => mode,
       getTextRevision: () => revision,
-      getPath: () => null,
+      getPathRevision: () => 0,
     };
     const cursor = { getBufferPosition: position };
     editor = {

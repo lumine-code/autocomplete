@@ -13,6 +13,18 @@ describe("Completion match ownership", () => {
   });
   afterEach(() => editor.destroy());
 
+  it("checks path revisions without rereading a stable path and rejects a round trip", () => {
+    const buffer = editor.getBuffer();
+    const owner = requestOwner();
+    const context = owner.captureCompletionContext();
+    const read = spyOn(buffer, "getPath").and.callThrough();
+    for (let i = 0; i < 20; i++) expect(owner.isCompletionContextCurrent(context)).toBeTrue();
+    expect(read).not.toHaveBeenCalled();
+    buffer.setPath("temporary.js");
+    buffer.setPath(null);
+    expect(owner.isCompletionContextCurrent(context, { allowSuggestionChanges: true })).toBeFalse();
+  });
+
   it("checks ordered completion ranges without copying the current selections", () => {
     editor.setText("abcdef");
     const first = [

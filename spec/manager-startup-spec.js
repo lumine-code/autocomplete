@@ -108,7 +108,7 @@ describe("the autocomplete manager bootstrap", () => {
     const buffer = {
       getLanguageMode: () => mode,
       getTextRevision: () => 0,
-      getPath: () => null,
+      getPathRevision: () => 0,
     };
     const cursor = { getBufferPosition: () => ({ isEqual: () => true }) };
     manager.editor = {
