@@ -96,6 +96,83 @@ describe("SubsequenceProvider", () => {
     expect(suggestions).toContain("quicksort");
   });
 
+  it("searches around the requesting cursor when another split is thousands of rows away", async () => {
+    editor.setText("distantCandidate\n" + "\n".repeat(9000) + "nearbyCandidate\n");
+    const split = editor.copy();
+    const registration = lumine.textEditors.add(split, { role: "document" });
+    try {
+      split.setCursorBufferPosition([1, 0]);
+      editor.setCursorBufferPosition([9002, 0]);
+      expect(await suggestionsForPrefix(provider, editor, "nearby")).toContain("nearbyCandidate");
+      expect(await suggestionsForPrefix(provider, split, "distant")).toContain("distantCandidate");
+    } finally {
+      registration.dispose();
+      split.destroy();
+    }
+  });
+
+  it("drops a closing split without enumerating unrelated editors", async () => {
+    const split = editor.copy();
+    const registration = lumine.textEditors.add(split, { role: "document" });
+    const all = spyOn(lumine.textEditors, "getEditors").and.callThrough();
+    try {
+      provider.unwatchBuffer(split);
+      expect(all).not.toHaveBeenCalled();
+      expect(await suggestionsForPrefix(provider, editor, "quick")).toContain("quicksort");
+    } finally {
+      registration.dispose();
+      split.destroy();
+    }
+  });
+
+  it("drops a late candidate after the last source is unregistered and reopened", async () => {
+    const source = lumine.workspace.buildTextEditor();
+    source.setGrammar(editor.getGrammar());
+    const buffer = source.getBuffer();
+    const pending = Promise.withResolvers();
+    spyOn(buffer, "findWordCandidates").and.returnValue(pending.promise);
+    let lease = lumine.textEditors.add(source, { role: "fragment" });
+    try {
+      const request = provider.bufferToSubsequenceMatches("quick", "", editor, buffer);
+      lease.dispose();
+      lease = lumine.textEditors.add(source, { role: "fragment" });
+      pending.resolve([{ word: "quickStaleCandidate" }]);
+      expect(await request).toEqual([]);
+    } finally {
+      lease.dispose();
+      source.destroy();
+    }
+  });
+
+  it("does not resurrect a completed source while waiting for a different buffer", async () => {
+    const source = lumine.workspace.buildTextEditor();
+    source.setGrammar(editor.getGrammar());
+    const buffer = source.getBuffer();
+    const slow = Promise.withResolvers();
+    const scanned = Promise.withResolvers();
+    let lease = lumine.textEditors.add(source, { role: "fragment" });
+    spyOn(provider, "bufferToSubsequenceMatches").and.callFake(
+      (_prefix, _extra, _editor, target) => {
+        if (target !== buffer) return slow.promise;
+        scanned.resolve();
+        return Promise.resolve([{ word: "quickRetiredSource", score: 1 }]);
+      },
+    );
+    lumine.config.set("autocomplete.includeCompletionsFromAllBuffers", true);
+    try {
+      const suggestions = suggestionsForPrefix(provider, editor, "quick");
+      await scanned.promise;
+      lease.dispose();
+      lease = lumine.textEditors.add(source, { role: "fragment" });
+      slow.resolve([]);
+      expect(await suggestions).not.toContain("quickRetiredSource");
+    } finally {
+      slow.resolve([]);
+      lease.dispose();
+      source.destroy();
+    }
+  });
+
   it("uses absolute source coordinates when the search window starts far from row zero", async () => {
     const lines = Array(8000).fill("");
     lines[6999] = "targetWord";
@@ -120,7 +197,7 @@ describe("SubsequenceProvider", () => {
   });
 
   it("releases owned buffer observers and discards pending results on disposal", async () => {
-    const subscription = provider.bufferSubscriptions.get(editor.getBuffer());
+    const { subscription } = provider.watchedBuffers.get(editor.getBuffer());
     const pending = suggestionsForPrefix(provider, editor, "quick");
     provider.dispose();
     expect(subscription.disposed).toBe(true);
@@ -271,12 +348,12 @@ describe("SubsequenceProvider", () => {
     it("continues to track changes on the new path", async () => {
       let buffer = editor.getBuffer();
 
-      expect(provider.watchedBuffers.get(buffer)).toBe(editor);
+      expect(provider.watchedBuffers.get(buffer).editors.has(editor)).toBeTrue();
 
       let suggestions = await suggestionsForPrefix(provider, editor, "qu");
       expect(suggestions).toContain("quicksort");
       buffer.setPath("cats.js");
-      expect(provider.watchedBuffers.get(buffer)).toBe(editor);
+      expect(provider.watchedBuffers.get(buffer).editors.has(editor)).toBeTrue();
       editor.moveToBottom();
       editor.moveToBeginningOfLine();
 
