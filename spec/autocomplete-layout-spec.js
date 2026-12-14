@@ -265,6 +265,75 @@ describe("Autocomplete popup layout", () => {
     expect(geometry().width).toBeCloseTo(before.width, 0);
   });
 
+  it("uses shared scrollbars for the mounted list and late documentation until dismissal", async () => {
+    const items = suggestions();
+    show(items);
+    await frames(8);
+    const tracks = () =>
+      view.element.querySelectorAll(".lumine-scrollbar-overlay.is-gutter .vertical.is-scrollable");
+    expect(view.scroller.closest("lumine-text-editor")).toBe(editorView);
+    expect(view.scroller.classList.contains("lumine-scrollport-gutter")).toBeTrue();
+    expect(tracks().length).toBe(1);
+
+    list.replaceItem(items[0], { ...items[0], description: "Documentation.\n".repeat(80) });
+    await frames();
+    expect(view.descriptionContent.classList.contains("lumine-scrollport-gutter")).toBeTrue();
+    expect(tracks().length).toBe(2);
+    for (const track of tracks()) {
+      const { top, height } = track.getBoundingClientRect();
+      expect(height).toBeGreaterThan(0);
+      expect(getComputedStyle(track.querySelector(".scrollbar-thumb")).cursor).toBe("default");
+      for (const type of ["pointerdown", "pointerup"]) {
+        track.dispatchEvent(new PointerEvent(type, { bubbles: true, clientY: top + height / 2 }));
+      }
+    }
+    expect(view.scroller.scrollTop).toBeGreaterThan(0);
+    expect(view.descriptionContent.scrollTop).toBeGreaterThan(0);
+    expect(list.getSelectedItem()).toBe(items[0]);
+
+    list.setSelectedIndex(1);
+    await frames();
+    expect(tracks().length).toBe(1);
+    list.hide();
+    await frames();
+    expect(view.element.querySelector(".lumine-scrollbar-overlay")).toBeNull();
+    expect(view.scroller.classList.contains("lumine-scrollport")).toBeFalse();
+    expect(view.descriptionContent.classList.contains("lumine-scrollport")).toBeFalse();
+    show(items);
+    await frames(8);
+    expect(tracks().length).toBe(2);
+  });
+
+  it("rebinds a delayed code block scrollbar without managing an embedded editor", async () => {
+    const items = suggestions(2);
+    let resolveBlock;
+    items[0].descriptionMarkdown = "```js\nkeyword()\n```";
+    items[0].descriptionCodeBlockRenderer = () =>
+      new Promise((resolve) => (resolveBlock = resolve));
+    items[1].descriptionMarkdown = "```js\nother()\n```";
+    show(items);
+    await frames(8);
+    const original = view.descriptionContent.querySelector("pre");
+    expect(original.classList.contains("lumine-scrollport-gutter")).toBeTrue();
+
+    const replacement = document.createElement("pre");
+    replacement.style.width = "180px";
+    replacement.textContent = "keyword".repeat(120);
+    resolveBlock(replacement);
+    await frames();
+    expect(original.classList.contains("lumine-scrollport")).toBeFalse();
+    expect(replacement.classList.contains("lumine-scrollport-gutter")).toBeTrue();
+    const track = view.element.querySelector(".lumine-scrollbar-overlay .horizontal.is-scrollable");
+    expect(track.getBoundingClientRect().width).toBeGreaterThan(0);
+
+    list.setSelectedIndex(1);
+    await frames();
+    expect(replacement.classList.contains("lumine-scrollport")).toBeFalse();
+    const embedded = view.descriptionContent.querySelector("lumine-text-editor");
+    expect(embedded.classList.contains("lumine-scrollport")).toBeFalse();
+    expect(embedded.querySelector(".lumine-scrollport")).toBeNull();
+  });
+
   for (const count of [6, 30]) {
     it(`keeps a consistent icon gap without labels before and after details resolve (${count} rows)`, async () => {
       const words = ["page", "Page", "Passenger", "spacing", "prevailing", "accompanying"];

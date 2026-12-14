@@ -56,8 +56,6 @@ autocomplete-suggestion-list {
 
 lumine-overlay.autocomplete {
   --autocomplete-arrow-size: 6px;
-
-  z-index: 12; /* higher than docks */
 }
 
 lumine-overlay.autocomplete:has(
