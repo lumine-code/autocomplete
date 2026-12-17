@@ -54,6 +54,61 @@ describe("Autocomplete cancellation", () => {
     otherEditor = null;
   });
 
+  function column(count) {
+    editor.setText("text\n".repeat(count));
+    const drag = editor.beginColumnSelection([0, 2]);
+    drag.update([count - 1, 2]);
+    drag.commit();
+  }
+
+  it("coalesces a large column burst before consulting automatic providers", async () => {
+    column(1000);
+    typeText(editor, "a");
+    const timer = manager.delayTimeout;
+    expect(timer).not.toBeNull();
+    typeText(editor, "b");
+    expect(window.clearTimeout).toHaveBeenCalledWith(timer);
+    expect(manager.findSuggestions).not.toHaveBeenCalled();
+    advanceClock(1);
+    expect(requests.length).toBe(1);
+    expect(requests[0].options.bufferPosition).toEqual([999, 4]);
+    requests[0].completion = latestCompletion();
+    await resolveRequest(0);
+  });
+
+  it("cancels a deferred column request on movement or a change of editor", async () => {
+    column(64);
+    typeText(editor, "a");
+    editor.moveLeft();
+    advanceClock(1);
+    expect(manager.findSuggestions).not.toHaveBeenCalled();
+    typeText(editor, "b");
+    otherEditor = await lumine.workspace.open("");
+    lumine.views.getView(otherEditor).focus();
+    advanceClock(1);
+    expect(manager.findSuggestions).not.toHaveBeenCalled();
+  });
+
+  it("keeps explicit activation and trigger characters immediate with a large column", async () => {
+    column(128);
+    provider.triggerCharacters = new Set(["."]);
+    typeText(editor, "a");
+    expect(manager.findSuggestions).not.toHaveBeenCalled();
+    typeText(editor, ".");
+    expect(requests.length).toBe(1);
+    expect(requests[0].options.triggerCharacter).toBe(".");
+    requests[0].completion = latestCompletion();
+    await resolveRequest(0);
+    typeText(editor, "b");
+    lumine.commands.dispatch(editorView, "autocomplete:activate");
+    expect(requests.length).toBe(2);
+    expect(requests[1].options.activatedManually).toBeTrue();
+    requests[1].completion = latestCompletion();
+    advanceClock(1);
+    expect(requests.length).toBe(2);
+    await resolveRequest(1);
+  });
+
   it("cancels a pending provider before the popup has been created", async () => {
     type("a");
     expect(requests.length).toBe(1);
