@@ -92,11 +92,7 @@ describe("Autocomplete event request failures", () => {
         await conditionPromise(() => Boolean(pending));
         await pending.catch(() => {});
         await Promise.resolve();
-        assert.ok(
-          console.error.mock.calls.some((call) =>
-            isDeepStrictEqual(call.arguments, ["Unable to request completions", failure]),
-          ),
-        );
+        globalThis.assertCalledWith(console.error, "Unable to request completions", failure);
         assert.equal(manager.shouldDisplaySuggestions, false);
         assert.equal(manager.suggestionList.isActive(), false);
         if (source === "scope query") {

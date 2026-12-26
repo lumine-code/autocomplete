@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 beforeEach(require("../../spec/spec-helper").prepare);
 describe("Completion match ownership", () => {
   let matches, editor;
@@ -280,11 +279,7 @@ describe("Completion match ownership", () => {
       await pending;
       assert.equal(owner.suggestionAbortController, null);
       assert.equal(owner.displaySuggestions.mock.calls.at(-1).arguments[0][0].text, "abc");
-      assert.ok(
-        console.error.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ["Unable to read completion provider", error]),
-        ),
-      );
+      globalThis.assertCalledWith(console.error, "Unable to read completion provider", error);
     });
   }
 

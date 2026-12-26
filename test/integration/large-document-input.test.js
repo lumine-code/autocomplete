@@ -1,6 +1,5 @@
 const { describe, beforeEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 beforeEach(require("../../spec/spec-helper").prepare);
 const { Disposable, Point, Range, TextBuffer } = require("lumine");
 
@@ -54,11 +53,7 @@ describe("bounded autocomplete input", () => {
         changes: [change(huge, huge)],
       }),
     );
-    assert.ok(
-      context.refreshAfterInput.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [null, false]),
-      ),
-    );
+    globalThis.assertCalledWith(context.refreshAfterInput, null, false);
     assert.doesNotThrow(() =>
       Manager.prototype.processTextInput.call(context, {
         kind: "delete",
@@ -81,8 +76,7 @@ describe("bounded autocomplete input", () => {
       assert.ok(end[1] - start[1] <= 128);
       assert.equal(runtime.getPrefix.call(context, editor, buffer.getEndPosition()), longWord);
       assert.equal(runtime.getPrefix.call(context, editor, new Point(0, 100_000)), "");
-      for (const [[from, to]] of read.mock.calls.map((call) => call.arguments))
-        assert.ok(to[1] - from[1] <= 4097);
+      for (const [[from, to]] of globalThis.callArgs(read)) assert.ok(to[1] - from[1] <= 4097);
     } finally {
       buffer.destroy();
     }

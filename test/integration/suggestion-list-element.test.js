@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 beforeEach(require("../../spec/spec-helper").prepare);
 const SuggestionListElement = require("../../lib/suggestion-list-element");
 const SuggestionList = require("../../lib/suggestion-list");
@@ -852,11 +851,7 @@ describe("Suggestion List Element", () => {
 
       suggestionListElement.moveSelectionUp();
 
-      assert.ok(
-        suggestionListElement.setSelectedIndex.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [0]),
-        ),
-      );
+      globalThis.assertCalledWith(suggestionListElement.setSelectedIndex, 0);
     });
 
     it("dismisses the suggestion list if the current selection is at the start of the list and moveToCancel is true", () => {
@@ -875,9 +870,7 @@ describe("Suggestion List Element", () => {
 
       suggestionListElement.moveSelectionUp();
 
-      assert.ok(
-        model.activeEditor.moveUp.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [1])),
-      );
+      globalThis.assertCalledWith(model.activeEditor.moveUp, 1);
       assert.notEqual(model.cancel.mock.callCount(), 0);
     });
 
@@ -888,11 +881,7 @@ describe("Suggestion List Element", () => {
 
       suggestionListElement.moveSelectionUp();
 
-      assert.ok(
-        suggestionListElement.setSelectedIndex.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [4]),
-        ),
-      );
+      globalThis.assertCalledWith(suggestionListElement.setSelectedIndex, 4);
     });
   });
 
@@ -905,11 +894,7 @@ describe("Suggestion List Element", () => {
 
       suggestionListElement.moveSelectionDown();
 
-      assert.ok(
-        suggestionListElement.setSelectedIndex.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [4]),
-        ),
-      );
+      globalThis.assertCalledWith(suggestionListElement.setSelectedIndex, 4);
     });
 
     it("dismisses the suggestion list if the current selection is at the end of the list and moveToCancel is true", () => {
@@ -930,11 +915,7 @@ describe("Suggestion List Element", () => {
 
       suggestionListElement.moveSelectionDown();
 
-      assert.ok(
-        model.activeEditor.moveDown.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [1]),
-        ),
-      );
+      globalThis.assertCalledWith(model.activeEditor.moveDown, 1);
       assert.notEqual(model.cancel.mock.callCount(), 0);
     });
 
@@ -946,11 +927,7 @@ describe("Suggestion List Element", () => {
 
       suggestionListElement.moveSelectionDown();
 
-      assert.ok(
-        suggestionListElement.setSelectedIndex.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [0]),
-        ),
-      );
+      globalThis.assertCalledWith(suggestionListElement.setSelectedIndex, 0);
     });
   });
 

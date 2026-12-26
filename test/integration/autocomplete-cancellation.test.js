@@ -1,6 +1,5 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 beforeEach(require("../../spec/spec-helper").prepare);
 let clock;
 beforeEach((t) => {
@@ -76,9 +75,7 @@ describe("Autocomplete cancellation", () => {
     const timer = manager.delayTimeout;
     assert.notEqual(timer, null);
     typeText(editor, "b");
-    assert.ok(
-      window.clearTimeout.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [timer])),
-    );
+    globalThis.assertCalledWith(window.clearTimeout, timer);
     assert.equal(manager.findSuggestions.mock.callCount(), 0);
     clock.tick(1);
     assert.equal(requests.length, 1);
@@ -157,9 +154,7 @@ describe("Autocomplete cancellation", () => {
     assert.notEqual(timer, null);
 
     lumine.commands.dispatch(editorView, "autocomplete:cancel");
-    assert.ok(
-      window.clearTimeout.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [timer])),
-    );
+    globalThis.assertCalledWith(window.clearTimeout, timer);
     assert.equal(manager.delayTimeout, null);
     clock.tick(1000);
 
@@ -285,9 +280,7 @@ describe("Autocomplete cancellation", () => {
     const timer = manager.delayTimeout;
 
     await lumine.packages.deactivatePackage("autocomplete");
-    assert.ok(
-      window.clearTimeout.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [timer])),
-    );
+    globalThis.assertCalledWith(window.clearTimeout, timer);
     clock.tick(1000);
 
     assert.equal(manager.findSuggestions.mock.callCount(), 0);

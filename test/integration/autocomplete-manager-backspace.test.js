@@ -1,6 +1,5 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 beforeEach(require("../../spec/spec-helper").prepare);
 let clock;
 beforeEach((t) => {
@@ -135,9 +134,7 @@ describe("Autocomplete Manager deleting a prefix", () => {
     deleteText(editor);
     clock.tick(1000);
 
-    assert.ok(
-      window.clearTimeout.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [timer])),
-    );
+    globalThis.assertCalledWith(window.clearTimeout, timer);
     assert.equal(manager.delayTimeout, null);
     assert.equal(requests.length, 1);
     expectClosed();

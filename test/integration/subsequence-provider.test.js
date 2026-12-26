@@ -196,8 +196,8 @@ describe("SubsequenceProvider", () => {
     );
     assert.ok((await suggestionsForPrefix(provider, editor, "taw")).includes("targetWord"));
     assert.equal(
-      scope.mock.calls
-        .map((call) => call.arguments)
+      globalThis
+        .callArgs(scope)
         .some(([positions]) =>
           (batchedScopes ? positions : [positions]).some(
             (position) => position.row === 6999 && position.column === 0,

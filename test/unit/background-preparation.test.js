@@ -1,10 +1,12 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const specDirectory = require("node:path").resolve(__dirname, "../../spec");
-beforeEach(require("../../spec/spec-helper").prepare);
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+
+const script = new vm.Script(
+  fs.readFileSync(path.join(__dirname, "../../lib/background-preparation.js"), "utf8"),
+);
 
 describe("background completion preparation", () => {
   let Preparation, tasks, now;
@@ -13,33 +15,30 @@ describe("background completion preparation", () => {
     now = 0;
     let next = 0;
     const isolatedModule = { exports: {} };
-    vm.runInNewContext(
-      fs.readFileSync(path.join(specDirectory, "../lib/background-preparation.js"), "utf8"),
-      {
-        module: isolatedModule,
-        require(request) {
-          if (request !== "node:timers") throw new Error(request);
-          return {
-            setTimeout(callback) {
-              tasks.set(++next, callback);
-              return next;
-            },
-            clearTimeout(id) {
-              tasks.delete(id);
-            },
-          };
-        },
-        performance: { now: () => now },
-        requestIdleCallback(callback, options) {
-          assert.equal(options.timeout, 100);
-          tasks.set(++next, callback);
-          return next;
-        },
-        cancelIdleCallback(id) {
-          tasks.delete(id);
-        },
+    script.runInNewContext({
+      module: isolatedModule,
+      require(request) {
+        if (request !== "node:timers") throw new Error(request);
+        return {
+          setTimeout(callback) {
+            tasks.set(++next, callback);
+            return next;
+          },
+          clearTimeout(id) {
+            tasks.delete(id);
+          },
+        };
       },
-    );
+      performance: { now: () => now },
+      requestIdleCallback(callback, options) {
+        assert.equal(options.timeout, 100);
+        tasks.set(++next, callback);
+        return next;
+      },
+      cancelIdleCallback(id) {
+        tasks.delete(id);
+      },
+    });
     Preparation = isolatedModule.exports;
   });
   const step = (deadline) => {

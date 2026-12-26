@@ -1,40 +1,14 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const specDirectory = require("node:path").resolve(__dirname, "../../spec");
-beforeEach(require("../../spec/spec-helper").prepare);
+const { openJavaScript } = require("../../spec/manager-fixture");
 const { typeText } = require("../../spec/editor-input");
 const { timeoutPromise, conditionPromise } = require("../../spec/spec-helper");
-const path = require("path");
 
 describe("Async providers", () => {
-  let editorView, editor, mainModule, autocompleteManager, registration;
+  let editorView, editor, autocompleteManager, registration;
 
-  beforeEach(async () => {
-    const textGrammarPackage = await lumine.packages.activatePackage("language-text");
-    await textGrammarPackage.resourceLoadPromise;
-    lumine.workspace.project.setPaths([path.join(specDirectory, "fixtures")]);
-
-    // Set to live completion
-    lumine.config.set("autocomplete.enableAutoActivation", true);
-    lumine.config.set("editor.fontSize", "16");
-
-    // Set the completion delay
-    lumine.config.set("autocomplete.autoActivationDelay", 100);
-
-    let workspaceElement = lumine.views.getView(lumine.workspace);
-    globalThis.attachToDOM(workspaceElement);
-
-    editor = await lumine.workspace.open("sample.js");
-
-    await lumine.packages.activatePackage("language-javascript");
-
-    // Activate the package
-    mainModule = (await lumine.packages.activatePackage("autocomplete")).mainModule;
-
-    await conditionPromise(() => {
-      autocompleteManager = mainModule.autocompleteManager;
-      return autocompleteManager;
-    });
+  beforeEach(async (t) => {
+    ({ editor, autocompleteManager } = await openJavaScript(t));
   });
 
   afterEach(() => {

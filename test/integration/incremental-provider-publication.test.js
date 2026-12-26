@@ -606,11 +606,7 @@ describe("Incremental completion provider publication", () => {
     assert.equal(manager.suggestionList.isActive(), true);
     sibling.resolve([{ text: "atlas" }]);
     await pending;
-    assert.ok(
-      console.error.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["Unable to read completion provider", error]),
-      ),
-    );
+    globalThis.assertCalledWith(console.error, "Unable to read completion provider", error);
     assert.deepEqual(
       manager.suggestionList.items.map(({ text }) => text),
       ["atlas", "alpha"],

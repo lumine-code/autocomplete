@@ -1,46 +1,20 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const specDirectory = require("node:path").resolve(__dirname, "../../spec");
-beforeEach(require("../../spec/spec-helper").prepare);
+const { openJavaScript } = require("../../spec/manager-fixture");
 const { typeText } = require("../../spec/editor-input");
 const {
   waitForAutocomplete,
   triggerAutocompletion,
-  conditionPromise,
   waitForAutocompleteToDisappear,
 } = require("../../spec/spec-helper");
-const path = require("path");
-const SNIPPETS_PATH = path.join(specDirectory, "..", "..", "snippets");
 
 const { Range } = require("lumine");
 
 describe("Provider API", () => {
-  let [editor, mainModule, autocompleteManager, registration, testProvider, testProvider2] = [];
+  let editor, autocompleteManager, registration, testProvider, testProvider2;
 
-  beforeEach(async () => {
-    const textGrammarPackage = await lumine.packages.activatePackage("language-text");
-    await textGrammarPackage.resourceLoadPromise;
-    lumine.workspace.project.setPaths([path.join(specDirectory, "fixtures")]);
-
-    // Set to live completion
-    lumine.config.set("autocomplete.enableAutoActivation", true);
-    lumine.config.set("editor.fontSize", "16");
-
-    // Set the completion delay
-    lumine.config.set("autocomplete.autoActivationDelay", 100);
-
-    let workspaceElement = lumine.views.getView(lumine.workspace);
-    globalThis.attachToDOM(workspaceElement);
-
-    // Activate the package
-    await lumine.packages.activatePackage("language-javascript");
-    editor = await lumine.workspace.open("sample.js");
-    mainModule = (await lumine.packages.activatePackage("autocomplete")).mainModule;
-
-    await conditionPromise(() => {
-      autocompleteManager = mainModule.autocompleteManager;
-      return autocompleteManager;
-    });
+  beforeEach(async (t) => {
+    ({ editor, autocompleteManager } = await openJavaScript(t));
   });
 
   afterEach(() => {
@@ -901,7 +875,7 @@ describe("Provider API", () => {
     }
 
     beforeEach(async () => {
-      await lumine.packages.activatePackage(SNIPPETS_PATH);
+      await lumine.packages.activatePackage("snippets");
       editor.setText("");
     });
 

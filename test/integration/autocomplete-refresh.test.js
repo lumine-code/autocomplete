@@ -295,10 +295,7 @@ describe("Autocomplete documentation during refresh", () => {
         assert.ok(view.descriptionContent.textContent.includes("Second unit documentation."));
         assert.equal(codeEditor.isDestroyed(), true);
         lumine.commands.dispatch(editorView, "autocomplete:navigate-to-description-more-link");
-        assert.deepEqual(
-          openExternal.mock.calls.map((call) => call.arguments),
-          [["https://example.com/second"]],
-        );
+        assert.deepEqual(globalThis.callArgs(openExternal), [["https://example.com/second"]]);
       } finally {
         cancelAnimationFrame(frame);
       }
@@ -415,9 +412,7 @@ describe("Autocomplete documentation during refresh", () => {
         assert.equal(popup.element.hasAttribute("data-initializing"), false);
         for (const timer of controlledTimers) {
           assert.ok(
-            clearTimeout.mock.calls
-              .map((call) => call.arguments)
-              .filter(([handle]) => handle === timer).length > 1,
+            globalThis.callArgs(clearTimeout).filter(([handle]) => handle === timer).length > 1,
           );
         }
       } finally {

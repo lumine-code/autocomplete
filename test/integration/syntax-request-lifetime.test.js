@@ -1,6 +1,5 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 beforeEach(require("../../spec/spec-helper").prepare);
 const { typeText } = require("../../spec/editor-input");
 
@@ -163,11 +162,7 @@ describe("Autocomplete syntax request lifetime", () => {
     mock.method(manager, "confirmWithCommitCharacter", () => rejected);
     await typeText(editor, "(");
     await Promise.resolve();
-    assert.ok(
-      console.error.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["Unable to confirm completion", error]),
-      ),
-    );
+    globalThis.assertCalledWith(console.error, "Unable to confirm completion", error);
     assert.equal(editor.getText(), "c(");
   });
 
