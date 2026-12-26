@@ -59,6 +59,50 @@ describe("Autocomplete popup layout", () => {
     await frames(2);
   });
 
+  it("windows a large provider result without losing selection, sizing or resolved text", async () => {
+    lumine.config.set("autocomplete.maxSuggestions", 1000);
+    const items = suggestions(1000);
+    show(items);
+    await frames();
+    const port = view.scroller;
+    const input = editorView.getInputElement();
+    const first = view.rowAt(0);
+    const height = port.scrollHeight;
+    assert.ok(Math.abs(height - 1000 * view.uiProps.itemHeight) <= 1);
+    assert.ok(view.ol.children.length < 50);
+    assert.equal(view.rowAt(900), undefined);
+    list.replaceItem(items[900], { ...items[900], text: "resolved900" });
+    await frames();
+    const width = view.ol.getBoundingClientRect().width;
+    port.scrollTop = 900 * view.uiProps.itemHeight;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(view.rowAt(900).querySelector(".word").textContent, "resolved900");
+    assert.ok(
+      Math.abs(view.rowAt(900).getBoundingClientRect().top - port.getBoundingClientRect().top) <= 1,
+    );
+    assert.equal(view.rowAt(0), first);
+    assert.equal(input.getAttribute("aria-activedescendant"), first.id);
+    assert.equal(view.ol.getBoundingClientRect().width, width);
+    const top = port.scrollTop;
+    list.replaceItem(items[0], { ...items[0], leftLabel: "late detail" });
+    await frames();
+    assert.equal(port.scrollTop, top);
+    assert.equal(view.rowAt(0).querySelector(".left-label").textContent, "late detail");
+
+    view.moveSelectionToBottom();
+    await frames();
+    assert.equal(view.selectedLi.dataset.index, "999");
+    assert.equal(input.getAttribute("aria-activedescendant"), view.selectedLi.id);
+    assert.equal(port.scrollHeight, height);
+    assert.ok(Math.abs(port.scrollTop + port.clientHeight - height) <= 1);
+    assert.ok(view.ol.children.length < 50);
+    list.changeItems(suggestions(3));
+    await frames();
+    assert.equal(view.ol.children.length, 3);
+    assert.equal(port.scrollTop, 0);
+    assert.equal(view.viewport, null);
+  });
+
   it("exposes the active option on the focused input and restores its attributes on close", async () => {
     const input = editorView.getInputElement();
     assert.equal(document.activeElement, input);

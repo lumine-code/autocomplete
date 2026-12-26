@@ -240,6 +240,20 @@ describe("Suggestion List Element", () => {
       assert.equal(suggestionListElement.extraItems.length, 67);
     });
 
+    it("leaves prefetch to one frame loop while wheel steps stay inside the rendered rows", async () => {
+      list.changeItems(itemsWith(200));
+      const view = suggestionListElement;
+      view.uiProps.itemHeight = 24;
+      view.fillScrolledViewport(12);
+      assert.equal(view.ol.children.length, 53);
+      view.fillScrolledViewport(24);
+      view.fillScrolledViewport(48);
+      assert.equal(view.ol.children.length, 53);
+      assert.equal(view.extraItemsFrame.pending, true);
+      await conditionPromise(() => view.extraItems == null);
+      assert.equal(view.ol.children.length, 200);
+    });
+
     it("keeps rendering until every deferred row exists", async () => {
       list.changeItems(itemsWith(120));
 
