@@ -7,12 +7,7 @@ const { conditionPromise } = require("../../spec/spec-helper");
 describe("Incremental completion provider publication", () => {
   let editor, main, manager, registrations, gates, requests;
   const deferred = () => {
-    let resolve, reject;
-    const promise = new Promise((yes, no) => {
-      resolve = yes;
-      reject = no;
-    });
-    const gate = { promise, resolve, reject };
+    const gate = Promise.withResolvers();
     gates.push(gate);
     return gate;
   };
