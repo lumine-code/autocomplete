@@ -14,7 +14,6 @@ beforeEach(async (t) => {
   ({ editor, editorView, mainModule, provider } = await openWithProvider(t));
 });
 
-const temp = require("@lumine-code/fs-temp").track();
 it("calls the provider's onDidInsertSuggestion method when it exists", async () => {
   provider.onDidInsertSuggestion = mock.fn();
 
@@ -38,7 +37,7 @@ it("calls the provider's onDidInsertSuggestion method when it exists", async () 
 
 it("closes the suggestion list on Save As when autosave is enabled", async () => {
   lumine.config.set("autosave.enabled", true);
-  const filePath = path.join(temp.mkdirSync(), "completion.txt");
+  const filePath = path.join(globalThis.createTempDirectory(), "completion.txt");
   await editor.saveAs(filePath);
 
   typeText(editor, "a");
