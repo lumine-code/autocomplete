@@ -1,0 +1,1147 @@
+const { describe, beforeEach, afterEach, it, mock } = require("node:test");
+const assert = require("node:assert/strict");
+const specDirectory = require("node:path").resolve(__dirname, "../../spec");
+beforeEach(require("../../spec/spec-helper").prepare);
+const { typeText } = require("../../spec/editor-input");
+const {
+  waitForAutocomplete,
+  triggerAutocompletion,
+  conditionPromise,
+  waitForAutocompleteToDisappear,
+} = require("../../spec/spec-helper");
+const path = require("path");
+const SNIPPETS_PATH = path.join(specDirectory, "..", "..", "snippets");
+
+const { Range } = require("lumine");
+
+describe("Provider API", () => {
+  let [editor, mainModule, autocompleteManager, registration, testProvider, testProvider2] = [];
+
+  beforeEach(async () => {
+    const textGrammarPackage = await lumine.packages.activatePackage("language-text");
+    await textGrammarPackage.resourceLoadPromise;
+    lumine.workspace.project.setPaths([path.join(specDirectory, "fixtures")]);
+
+    // Set to live completion
+    lumine.config.set("autocomplete.enableAutoActivation", true);
+    lumine.config.set("editor.fontSize", "16");
+
+    // Set the completion delay
+    lumine.config.set("autocomplete.autoActivationDelay", 100);
+
+    let workspaceElement = lumine.views.getView(lumine.workspace);
+    globalThis.attachToDOM(workspaceElement);
+
+    // Activate the package
+    await lumine.packages.activatePackage("language-javascript");
+    editor = await lumine.workspace.open("sample.js");
+    mainModule = (await lumine.packages.activatePackage("autocomplete")).mainModule;
+
+    await conditionPromise(() => {
+      autocompleteManager = mainModule.autocompleteManager;
+      return autocompleteManager;
+    });
+  });
+
+  afterEach(() => {
+    if (registration && registration.dispose) {
+      registration.dispose();
+    }
+    registration = null;
+    if (testProvider && testProvider.dispose) {
+      testProvider.dispose();
+    }
+    testProvider = null;
+  });
+
+  describe("registration and suggestions", () => {
+    describe("common functionality", () => {
+      it("registers the provider specified by [provider]", () => {
+        testProvider = {
+          scopeSelector: ".source.js,.source.coffee",
+          getSuggestions(_options) {
+            return [{ text: "ohai", replacementPrefix: "ohai" }];
+          },
+        };
+
+        assert.deepEqual(
+          autocompleteManager.providerManager.applicableProviders(
+            ["workspace-center"],
+            ".source.js",
+          ).length,
+          1,
+        );
+        registration = lumine.packages.serviceHub.provide("autocomplete.provider", "1.0.0", [
+          testProvider,
+        ]);
+        return assert.deepEqual(
+          autocompleteManager.providerManager.applicableProviders(
+            ["workspace-center"],
+            ".source.js",
+          ).length,
+          2,
+        );
+      });
+
+      it("registers the provider specified by the naked provider", () => {
+        testProvider = {
+          scopeSelector: ".source.js,.source.coffee",
+          getSuggestions(_options) {
+            return [{ text: "ohai", replacementPrefix: "ohai" }];
+          },
+        };
+
+        assert.deepEqual(
+          autocompleteManager.providerManager.applicableProviders(
+            ["workspace-center"],
+            ".source.js",
+          ).length,
+          1,
+        );
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+        assert.deepEqual(
+          autocompleteManager.providerManager.applicableProviders(
+            ["workspace-center"],
+            ".source.js",
+          ).length,
+          2,
+        );
+      });
+
+      it("registers the provider under the given list of labels, the default being ['workspace-center']", () => {
+        testProvider = {
+          scopeSelector: ".source.js,.source.coffee",
+          getSuggestions(_options) {
+            return [{ text: "ohai", replacementPrefix: "ohai" }];
+          },
+        };
+        testProvider2 = {
+          labels: ["testProvider2"],
+          scopeSelector: ".source.js,.source.coffee",
+          getSuggestions(_options) {
+            return [{ text: "ohai", replacementPrefix: "ohai" }];
+          },
+        };
+
+        assert.deepEqual(
+          autocompleteManager.providerManager.applicableProviders(
+            ["workspace-center"],
+            ".source.js",
+          ).length,
+          1,
+        );
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+        assert.deepEqual(
+          autocompleteManager.providerManager.applicableProviders(
+            ["workspace-center"],
+            ".source.js",
+          ).length,
+          2,
+        );
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider2,
+        );
+        assert.deepEqual(
+          autocompleteManager.providerManager.applicableProviders(["testProvider2"], ".source.js")
+            .length,
+          1,
+        );
+        assert.deepEqual(
+          autocompleteManager.providerManager.applicableProviders(
+            ["testProvider2", "workspace-center"],
+            ".source.js",
+          ).length,
+          3,
+        );
+      });
+
+      it("passes the correct parameters to getSuggestions for the version", async () => {
+        testProvider = {
+          scopeSelector: ".source.js,.source.coffee",
+          getSuggestions(_options) {
+            return [{ text: "ohai", replacementPrefix: "ohai" }];
+          },
+        };
+
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        mock.method(testProvider, "getSuggestions", () => {});
+        triggerAutocompletion(editor, true, "o");
+        await waitForAutocomplete(editor);
+
+        let args = testProvider.getSuggestions.mock.calls.at(-1).arguments[0];
+        assert.notEqual(args.editor, undefined);
+        assert.notEqual(args.bufferPosition, undefined);
+        assert.notEqual(args.scopeDescriptor, undefined);
+        assert.notEqual(args.prefix, undefined);
+
+        assert.equal(args.scope, undefined);
+        assert.equal(args.scopeChain, undefined);
+        assert.equal(args.buffer, undefined);
+        assert.equal(args.cursor, undefined);
+      });
+
+      it("correctly displays the suggestion options", async () => {
+        testProvider = {
+          scopeSelector: ".source.js, .source.coffee",
+          getSuggestions(_options) {
+            return [
+              {
+                text: "ohai",
+                replacementPrefix: "o",
+                rightLabelHTML: '<span style="color: red">ohai</span>',
+                description: "There be documentation",
+              },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        triggerAutocompletion(editor, true, "o");
+        await waitForAutocomplete(editor);
+
+        let suggestionListView = autocompleteManager.suggestionList.suggestionListElement;
+        assert.equal(
+          suggestionListView.element.querySelector("li .right-label").innerHTML,
+          '<span style="color: red">ohai</span>',
+        );
+        assert.equal(suggestionListView.element.querySelector(".word").textContent, "ohai");
+        assert.equal(
+          suggestionListView.element.querySelector(".suggestion-description-content").textContent,
+          "There be documentation",
+        );
+        assert.equal(
+          suggestionListView.element.querySelector(".suggestion-description-more-link").style
+            .display,
+          "none",
+        );
+      });
+
+      it("favors the `displayText` over text or snippet suggestion options", async () => {
+        testProvider = {
+          scopeSelector: ".source.js, .source.coffee",
+          getSuggestions(_options) {
+            return [
+              {
+                text: "ohai",
+                snippet: "snippet",
+                displayText: "displayOHAI",
+                replacementPrefix: "o",
+                rightLabelHTML: '<span style="color: red">ohai</span>',
+                description: "There be documentation",
+              },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        triggerAutocompletion(editor, true, "o");
+        await waitForAutocomplete(editor);
+
+        let suggestionListView = autocompleteManager.suggestionList.suggestionListElement;
+        assert.equal(suggestionListView.element.querySelector(".word").textContent, "displayOHAI");
+      });
+
+      it("correctly displays the suggestion description and More link", async () => {
+        testProvider = {
+          scopeSelector: ".source.js, .source.coffee",
+          getSuggestions(_options) {
+            return [
+              {
+                text: "ohai",
+                replacementPrefix: "o",
+                rightLabelHTML: '<span style="color: red">ohai</span>',
+                description: "There be documentation",
+                descriptionMoreURL: "http://google.com",
+              },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        triggerAutocompletion(editor, true, "o");
+        await waitForAutocomplete(editor);
+
+        let suggestionListView = autocompleteManager.suggestionList.suggestionListElement;
+        let content = suggestionListView.element.querySelector(".suggestion-description-content");
+        let moreLink = suggestionListView.element.querySelector(
+          ".suggestion-description-more-link",
+        );
+        assert.equal(content.textContent, "There be documentation");
+        assert.equal(moreLink.textContent, "More..");
+        assert.equal(moreLink.style.display, "inline");
+        assert.equal(moreLink.getAttribute("href"), "http://google.com/");
+      });
+
+      it("it calls getSuggestionDetailsOnSelect if available and replaces suggestion", async () => {
+        testProvider = {
+          scopeSelector: ".source.js, .source.coffee",
+          getSuggestions(_options) {
+            return [
+              {
+                text: "ohai",
+              },
+            ];
+          },
+          getSuggestionDetailsOnSelect() {
+            return { text: "ohai", description: "foo" };
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        triggerAutocompletion(editor, true, "o");
+        await waitForAutocomplete(editor);
+
+        assert.equal(autocompleteManager.suggestionList.items[0].description, "foo");
+        assert.equal(autocompleteManager.suggestionList.items[0].provider, testProvider);
+      });
+
+      it("waits for an in-flight detail request before inserting", async () => {
+        let releaseDetail;
+        const detailArrived = new Promise((resolve) => {
+          releaseDetail = resolve;
+        });
+        testProvider = {
+          scopeSelector: ".source.js, .source.coffee",
+          getSuggestions(_options) {
+            return [{ text: "ohai" }];
+          },
+          getSuggestionDetailsOnSelect(suggestion) {
+            // The edits an auto-import would carry only exist after resolve.
+            return detailArrived.then(() =>
+              Object.assign({}, suggestion, {
+                additionalTextEdits: [
+                  { newText: "// imported\n", range: new Range([0, 0], [0, 0]) },
+                ],
+              }),
+            );
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        triggerAutocompletion(editor, true, "o");
+        await waitForAutocomplete(editor);
+
+        // Confirm while the detail is still pending, then let it land.
+        const confirmed = autocompleteManager.confirm(autocompleteManager.suggestionList.items[0]);
+        releaseDetail();
+        await confirmed;
+
+        assert.ok(editor.getText().includes("// imported"));
+      });
+
+      it("inserts without the detail when the provider is too slow", async () => {
+        testProvider = {
+          scopeSelector: ".source.js, .source.coffee",
+          getSuggestions(_options) {
+            return [{ text: "ohai" }];
+          },
+          // Never resolves: confirming must fall back to the plain suggestion
+          // rather than hanging on it.
+          getSuggestionDetailsOnSelect(_suggestion) {
+            return new Promise(() => {});
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        triggerAutocompletion(editor, true, "o");
+        await waitForAutocomplete(editor);
+
+        await autocompleteManager.confirm(autocompleteManager.suggestionList.items[0]);
+        assert.ok(editor.getText().includes("ohai"));
+      });
+    });
+
+    describe("when the filterSuggestions option is set to true", () => {
+      let getSuggestions = () =>
+        autocompleteManager.suggestionList.items.map(({ text }) => ({ text }));
+
+      beforeEach(() => editor.setText(""));
+
+      it("filters suggestions based on the default prefix", async () => {
+        testProvider = {
+          scopeSelector: ".source.js",
+          filterSuggestions: true,
+          getSuggestions(_options) {
+            return [
+              { text: "okwow" },
+              { text: "ohai" },
+              { text: "ok" },
+              { text: "cats" },
+              { text: "something" },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        typeText(editor, "o");
+        typeText(editor, "k");
+        await waitForAutocomplete(editor);
+
+        assert.deepEqual(getSuggestions(), [{ text: "ok" }, { text: "okwow" }]);
+      });
+
+      it("filters suggestions based on the specified replacementPrefix for each suggestion", async () => {
+        testProvider = {
+          scopeSelector: ".source.js",
+          filterSuggestions: true,
+          getSuggestions(_options) {
+            return [
+              { text: "ohai" },
+              { text: "hai" },
+              { text: "okwow", replacementPrefix: "z" },
+              { text: "ok", replacementPrefix: "nope" },
+              { text: "::cats", replacementPrefix: "::c" },
+              { text: "something", replacementPrefix: "sm" },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        typeText(editor, "h");
+        await waitForAutocomplete(editor);
+
+        assert.deepEqual(getSuggestions(), [
+          { text: "::cats" },
+          { text: "hai" },
+          // The shared completion scorer prefers the word-start match in
+          // "something" over the inner-letter match in "ohai".
+          { text: "something" },
+          { text: "ohai" },
+        ]);
+      });
+
+      it("ranks a literal prefix match above what the provider prefers", async () => {
+        testProvider = {
+          scopeSelector: ".source.js",
+          filterSuggestions: true,
+          getSuggestions(_options) {
+            // "sFooNo" contains s, f, n in order, so it matches as a
+            // subsequence; only "sfn" starts with what was typed. The provider
+            // ranks the subsequence first, and must not win: what the user
+            // typed outranks a provider's opinion, and only decides between
+            // items that answer it equally well.
+            return [
+              { text: "sFooNo", sortText: "a" },
+              { text: "sfn", sortText: "b" },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        typeText(editor, "s");
+        typeText(editor, "f");
+        typeText(editor, "n");
+        await waitForAutocomplete(editor);
+
+        assert.deepEqual(getSuggestions()[0], { text: "sfn" });
+      });
+
+      it("matches against filterText when a provider supplies one", async () => {
+        testProvider = {
+          scopeSelector: ".source.js",
+          filterSuggestions: true,
+          getSuggestions(_options) {
+            // The inserted text shares no characters with the query, so only
+            // the provider's filterText can match it — which is the point of
+            // the field.
+            return [
+              { text: "@@@", filterText: "foo" },
+              { text: "###", filterText: "bar" },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        typeText(editor, "f");
+        typeText(editor, "o");
+        await waitForAutocomplete(editor);
+
+        assert.deepEqual(getSuggestions(), [{ text: "@@@" }]);
+      });
+
+      it("uses sortText to order suggestions that match equally well", async () => {
+        testProvider = {
+          scopeSelector: ".source.js",
+          filterSuggestions: true,
+          getSuggestions(_options) {
+            // Both are exact prefix matches of "op", so the provider's own
+            // preference decides.
+            return [
+              { text: "opBeta", sortText: "z" },
+              { text: "opAlpha", sortText: "a" },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        typeText(editor, "o");
+        typeText(editor, "p");
+        await waitForAutocomplete(editor);
+
+        assert.deepEqual(getSuggestions(), [{ text: "opAlpha" }, { text: "opBeta" }]);
+      });
+
+      it("filters suggestions carrying a textEdit like any other", async () => {
+        testProvider = {
+          scopeSelector: ".source.js",
+          filterSuggestions: true,
+          getSuggestions(_options) {
+            // A textEdit replaces the word being typed, so the prefix is
+            // meaningful; exempting these from filtering left an entire LSP
+            // list unfiltered.
+            const range = [
+              [0, 0],
+              [0, 2],
+            ];
+            return [
+              { text: "okay", textEdit: { range, newText: "okay" } },
+              { text: "nope", textEdit: { range, newText: "nope" } },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        typeText(editor, "o");
+        typeText(editor, "k");
+        await waitForAutocomplete(editor);
+
+        assert.deepEqual(getSuggestions(), [{ text: "okay" }]);
+      });
+
+      it("allows all suggestions when the prefix is an empty string / space", async () => {
+        testProvider = {
+          scopeSelector: ".source.js",
+          filterSuggestions: true,
+          getSuggestions(_options) {
+            return [
+              { text: "ohai" },
+              { text: "hai" },
+              { text: "okwow", replacementPrefix: " " },
+              { text: "ok", replacementPrefix: "nope" },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+
+        typeText(editor, "h");
+        typeText(editor, " ");
+        await waitForAutocomplete(editor);
+
+        assert.deepEqual(getSuggestions(), [{ text: "ohai" }, { text: "hai" }, { text: "okwow" }]);
+      });
+    });
+  });
+
+  describe("removing redundant suggestions", () => {
+    it("drops a bare duplicate of a richer suggestion", () => {
+      // What the buffer-word provider produces alongside a real completion of
+      // the same name.
+      const shown = autocompleteManager.removeRedundantSuggestions([
+        { text: "map", leftLabel: "(method)", description: "Calls a function." },
+        { text: "map" },
+      ]);
+      assert.equal(shown.length, 1);
+      assert.equal(shown[0].leftLabel, "(method)");
+    });
+
+    it("drops a suggestion that repeats one already shown", () => {
+      const shown = autocompleteManager.removeRedundantSuggestions([
+        { text: "map", leftLabel: "(method)" },
+        { text: "map", leftLabel: "(method)" },
+      ]);
+      assert.equal(shown.length, 1);
+    });
+
+    it("keeps the same symbol offered from two different modules", () => {
+      // Both insert "readFile" and differ only in where it comes from and the
+      // import each brings. Collapsing them would choose a module silently.
+      const shown = autocompleteManager.removeRedundantSuggestions([
+        { text: "readFile", rightLabel: "node:fs" },
+        { text: "readFile", rightLabel: "node:fs/promises" },
+      ]);
+      assert.equal(shown.length, 2);
+      assert.deepEqual(
+        shown.map((item) => item.rightLabel),
+        ["node:fs", "node:fs/promises"],
+      );
+    });
+
+    it("keeps suggestions that insert different text", () => {
+      const shown = autocompleteManager.removeRedundantSuggestions([
+        { text: "map" },
+        { text: "filter" },
+      ]);
+      assert.equal(shown.length, 2);
+    });
+
+    it("tells a snippet apart from a word that inserts the same text", () => {
+      const shown = autocompleteManager.removeRedundantSuggestions([
+        { snippet: "for (${1:i}) {}", displayText: "for" },
+        { text: "for" },
+      ]);
+      assert.equal(shown.length, 2);
+    });
+  });
+
+  describe("range-based replacement", () => {
+    const triggerAutocompletion = () => {
+      lumine.commands.dispatch(lumine.views.getView(editor), "autocomplete:activate");
+      return waitForAutocomplete(editor);
+    };
+    const confirmChoice = () => {
+      lumine.commands.dispatch(lumine.views.getView(editor), "autocomplete:confirm");
+      return waitForAutocompleteToDisappear(editor);
+    };
+
+    beforeEach(() => {
+      editor.setText("");
+      // Collapses to a single cursor: a spec that adds one would otherwise
+      // leave it in place for the next.
+      editor.setCursorBufferPosition([0, 0]);
+    });
+
+    it("applies a textEdit at every cursor", () => {
+      editor.setText("oh\noh\n");
+      editor.setCursorBufferPosition([0, 2]);
+      editor.addCursorAtBufferPosition([1, 2]);
+
+      // Driven directly rather than through the popup: the insertion path is
+      // what is under test, and a suggestion list needs a single cursor's
+      // worth of activation machinery to open at all.
+      autocompleteManager.replaceTextWithMatch({
+        text: "ohai",
+        // As a server reports it: the range covers the typed prefix and ends
+        // at the cursor the request was made for — the last one, on row 1.
+        textEdit: {
+          range: [
+            [1, 0],
+            [1, 2],
+          ],
+          newText: "ohai",
+        },
+      });
+
+      // Applying the edit once leaves the other line as "oh".
+      assert.equal(editor.getText(), "ohai\nohai\n");
+    });
+
+    it("re-indents a multi-line plain-text edit when asked to", async () => {
+      editor.setText("  const x = 1;\n");
+      editor.setCursorBufferPosition([0, 14]);
+
+      await autocompleteManager.replaceTextWithMatch({
+        text: "block",
+        // LSP insertTextMode 2: adjust the inserted lines to their new
+        // surroundings. Plain text has no tab stops, so nothing else does it.
+        insertTextMode: 2,
+        textEdit: {
+          range: [
+            [0, 14],
+            [0, 14],
+          ],
+          newText: "\nif (x) {\nreturn x;\n}",
+        },
+      });
+
+      const lines = editor.getText().split("\n");
+      assert.equal(lines[1].startsWith("  "), true);
+      assert.equal(lines[2].startsWith("    "), true);
+    });
+
+    it("leaves a multi-line plain-text edit alone by default", () => {
+      editor.setText("  const x = 1;\n");
+      editor.setCursorBufferPosition([0, 14]);
+
+      autocompleteManager.replaceTextWithMatch({
+        text: "block",
+        textEdit: {
+          range: [
+            [0, 14],
+            [0, 14],
+          ],
+          newText: "\nif (x) {\nreturn x;\n}",
+        },
+      });
+
+      assert.equal(editor.getText().split("\n")[1], "if (x) {");
+    });
+
+    it("applies a textEdit once when there is a single cursor", () => {
+      editor.setText("oh\noh\n");
+      editor.setCursorBufferPosition([0, 2]);
+
+      autocompleteManager.replaceTextWithMatch({
+        text: "ohai",
+        textEdit: {
+          range: [
+            [0, 0],
+            [0, 2],
+          ],
+          newText: "ohai",
+        },
+      });
+
+      assert.equal(editor.getText(), "ohai\noh\n");
+    });
+
+    it("replaces the right range on the editor when `range` is present", async () => {
+      testProvider = {
+        scopeSelector: ".source.js",
+        filterSuggestions: true,
+        getSuggestions(_options) {
+          return [
+            {
+              text: "ohai",
+              ranges: [
+                [
+                  [0, 0],
+                  [0, 5],
+                ],
+                [
+                  [0, 7],
+                  [0, 12],
+                ],
+              ],
+            },
+            { text: "ca.ts" },
+            { text: "::dogs" },
+          ];
+        },
+      };
+      registration = lumine.packages.serviceHub.provide(
+        "autocomplete.provider",
+        "1.0.0",
+        testProvider,
+      );
+      typeText(editor, "hello, world\n");
+      await triggerAutocompletion();
+      await confirmChoice(0);
+
+      assert.deepEqual(editor.getText(), "ohai, ohai\n");
+    });
+
+    describe("when `firstCharacterMustMatch` is `true`", () => {
+      beforeEach(() => {
+        lumine.config.set("autocomplete.firstCharacterMustMatch", true);
+      });
+
+      it("ignores `prefix` if `ranges` is present", async () => {
+        testProvider = {
+          scopeSelector: ".source.js",
+          filterSuggestions: true,
+          getSuggestions(_options) {
+            return [
+              {
+                text: "notmatch/foololohairange",
+                ranges: [
+                  [
+                    [0, 0],
+                    [0, 5],
+                  ],
+                ],
+              },
+              { text: "notmatch/foololohaiprefix" },
+              { text: "foololohaiprefix2" },
+            ];
+          },
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+        typeText(editor, "foololohai");
+        await triggerAutocompletion();
+
+        // Because we're pruning results whose first characters do not match
+        // the first character of the prefix, both `notmatch/` options would
+        // ordinarily be removed — except one of them has `ranges` defined, so
+        // it's wrong to prune it because it is operating on an arbitrary
+        // buffer range.
+        assert.match(
+          document.querySelector("autocomplete-suggestion-list").innerText,
+          /notmatch\/foololohairange/,
+        );
+        assert.match(
+          document.querySelector("autocomplete-suggestion-list").innerText,
+          /foololohaiprefix2/,
+        );
+        assert.doesNotMatch(
+          document.querySelector("autocomplete-suggestion-list").innerText,
+          /notmatch\/foololohaiprefix/,
+        );
+      });
+    });
+
+    it("does not remove a non-matching suggestion if `ranges` is present", async () => {
+      testProvider = {
+        scopeSelector: ".source.js",
+        filterSuggestions: true,
+        getSuggestions(_options) {
+          return [
+            {
+              text: "notmatch/anything",
+              ranges: [
+                [
+                  [0, 0],
+                  [0, 5],
+                ],
+              ],
+            },
+            { text: "notmatch/foololohaiprefix" },
+            { text: "foololohaiprefix2" },
+          ];
+        },
+      };
+      registration = lumine.packages.serviceHub.provide(
+        "autocomplete.provider",
+        "1.0.0",
+        testProvider,
+      );
+      typeText(editor, "foololohai");
+      await triggerAutocompletion();
+
+      // Because we are applying true fuzzy search to all suggestions, only
+      // those that score 0 will be removed. Hence `notmatch/foololohaiprefix`
+      // remains even though the matching prefix does not start the string.
+      //
+      // `notmatch/anything` also remains because it specifies `ranges`,
+      // meaning that it operates on an arbitrary buffer range.
+      assert.match(
+        document.querySelector("autocomplete-suggestion-list").innerText,
+        /notmatch\/anything/,
+      );
+      assert.match(
+        document.querySelector("autocomplete-suggestion-list").innerText,
+        /foololohaiprefix2/,
+      );
+      assert.match(
+        document.querySelector("autocomplete-suggestion-list").innerText,
+        /notmatch\/foololohaiprefix/,
+      );
+    });
+  });
+
+  describe("text edits", () => {
+    function triggerAutocompletion() {
+      lumine.commands.dispatch(lumine.views.getView(editor), "autocomplete:activate");
+      return waitForAutocomplete(editor);
+    }
+
+    function confirmChoice() {
+      lumine.commands.dispatch(lumine.views.getView(editor), "autocomplete:confirm");
+      return waitForAutocompleteToDisappear(editor);
+    }
+
+    beforeEach(async () => {
+      await lumine.packages.activatePackage(SNIPPETS_PATH);
+      editor.setText("");
+    });
+
+    it("replaces the correct range on the editor when `textEdit` is present", async () => {
+      testProvider = {
+        scopeSelector: ".source.js",
+        filterSuggestions: true,
+        getSuggestions() {
+          return [
+            {
+              text: "ohai",
+              textEdit: {
+                range: [
+                  { row: 0, column: 0 },
+                  { row: 0, column: 5 },
+                ],
+                newText: "kbye",
+              },
+            },
+            { text: "ca.ts" },
+            { text: "::dogs" },
+          ];
+        },
+      };
+      registration = lumine.packages.serviceHub.provide(
+        "autocomplete.provider",
+        "1.0.0",
+        testProvider,
+      );
+      typeText(editor, "hello, world\n");
+
+      await triggerAutocompletion();
+      await confirmChoice(0);
+
+      assert.deepEqual(editor.getText(), "kbye, world\n");
+    });
+
+    it("applies the suggestion as a snippet when `textEdit` is present and `snippet` is truthy", async () => {
+      testProvider = {
+        scopeSelector: ".source.js",
+        filterSuggestions: true,
+        getSuggestions() {
+          return [
+            {
+              text: "ohai",
+              textEdit: {
+                range: [
+                  { row: 0, column: 0 },
+                  { row: 0, column: 5 },
+                ],
+                newText: "kb${1:yyy}ye",
+              },
+              snippet: "x",
+            },
+            { text: "ca.ts" },
+            { text: "::dogs" },
+          ];
+        },
+      };
+      registration = lumine.packages.serviceHub.provide(
+        "autocomplete.provider",
+        "1.0.0",
+        testProvider,
+      );
+      typeText(editor, "hello, world\n");
+
+      await triggerAutocompletion();
+      await confirmChoice(0);
+
+      assert.deepEqual(editor.getText(), "kbyyyye, world\n");
+      let cursor = editor.getLastCursor();
+      assert.deepEqual(cursor.getBufferPosition().toArray(), [0, 5]);
+      assert.deepEqual(editor.getSelectedText(), "yyy");
+    });
+
+    it("applies the suggestion as plain text when `textEdit` is present and `snippet` is falsy", async () => {
+      testProvider = {
+        scopeSelector: ".source.js",
+        filterSuggestions: true,
+        getSuggestions() {
+          return [
+            {
+              text: "ohai",
+              textEdit: {
+                range: [
+                  { row: 0, column: 0 },
+                  { row: 0, column: 5 },
+                ],
+                newText: "kb${1:yyy}ye",
+              },
+              snippet: 0,
+            },
+            { text: "ca.ts" },
+            { text: "::dogs" },
+          ];
+        },
+      };
+      registration = lumine.packages.serviceHub.provide(
+        "autocomplete.provider",
+        "1.0.0",
+        testProvider,
+      );
+      typeText(editor, "hello, world\n");
+
+      await triggerAutocompletion();
+      await confirmChoice(0);
+
+      assert.deepEqual(editor.getText(), "kb${1:yyy}ye, world\n");
+    });
+
+    it("applies the textEdit if it is present", async () => {
+      testProvider = {
+        scopeSelector: ".source.js",
+        filterSuggestions: true,
+        getSuggestions() {
+          return [
+            {
+              text: "ohai",
+              textEdit: {
+                range: [
+                  [2, 0],
+                  [2, 5],
+                ],
+                // Our new text will insert a newline, thereby changing the
+                // buffer range of one of our `additionalTextEdits`.
+                newText: "kbye\n",
+              },
+            },
+            { text: "ca.ts" },
+            { text: "::dogs" },
+          ];
+        },
+      };
+      registration = lumine.packages.serviceHub.provide(
+        "autocomplete.provider",
+        "1.0.0",
+        testProvider,
+      );
+      typeText(editor, "\nlorem\nhello, world\ndolor\n");
+
+      await triggerAutocompletion();
+      await confirmChoice(0);
+
+      assert.deepEqual(editor.getText(), "\nlorem\nkbye\n, world\ndolor\n");
+    });
+
+    it("applies additional text edits if they are specified on the suggestion, even if their original buffer ranges are invalidated", async () => {
+      testProvider = {
+        scopeSelector: ".source.js",
+        filterSuggestions: true,
+        getSuggestions() {
+          return [
+            {
+              text: "ohai",
+              textEdit: {
+                range: [
+                  [2, 0],
+                  [2, 5],
+                ],
+                // Our new text will insert a newline, thereby changing the
+                // buffer range of one of our `additionalTextEdits`.
+                newText: "kbye\n",
+              },
+              additionalTextEdits: [
+                {
+                  range: [
+                    [1, 0],
+                    [1, 5],
+                  ],
+                  newText: "ipsum",
+                },
+                { range: new Range([3, 0], [3, 5]), newText: "amet" },
+              ],
+            },
+            { text: "ca.ts" },
+            { text: "::dogs" },
+          ];
+        },
+      };
+      registration = lumine.packages.serviceHub.provide(
+        "autocomplete.provider",
+        "1.0.0",
+        testProvider,
+      );
+      typeText(editor, "\nlorem\nhello, world\ndolor\n");
+
+      await triggerAutocompletion();
+      await confirmChoice(0);
+
+      assert.deepEqual(editor.getText(), "\nipsum\nkbye\n, world\namet\n");
+    });
+
+    it("applies additional text edits as plain text, even when the main suggestion insertion is a snippet", async () => {
+      testProvider = {
+        scopeSelector: ".source.js",
+        filterSuggestions: true,
+        getSuggestions() {
+          return [
+            {
+              text: "ohai",
+              textEdit: {
+                range: [
+                  [2, 0],
+                  [2, 5],
+                ],
+                // Our new text will insert a newline, thereby changing the
+                // buffer range of one of our `additionalTextEdits`.
+                newText: "k$0bye\n",
+              },
+              // Even though the main suggestion will be inserted as a snippet,
+              // it makes no sense to treat `additionalTextEdits` insertions as
+              // snippets, since they're not added interactively.
+              snippet: true,
+              additionalTextEdits: [
+                {
+                  range: [
+                    [1, 0],
+                    [1, 5],
+                  ],
+                  newText: "ips$0um",
+                },
+                { range: new Range([3, 0], [3, 5]), newText: "ame$0t" },
+              ],
+            },
+            { text: "ca.ts" },
+            { text: "::dogs" },
+          ];
+        },
+      };
+      registration = lumine.packages.serviceHub.provide(
+        "autocomplete.provider",
+        "1.0.0",
+        testProvider,
+      );
+      typeText(editor, "\nlorem\nhello, world\ndolor\n");
+
+      await triggerAutocompletion();
+      await confirmChoice(0);
+
+      assert.deepEqual(editor.getText(), "\nips$0um\nkbye\n, world\name$0t\n");
+    });
+  });
+});

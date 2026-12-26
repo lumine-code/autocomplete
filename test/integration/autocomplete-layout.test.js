@@ -1,0 +1,704 @@
+const { describe, beforeEach, afterEach, it, mock } = require("node:test");
+const assert = require("node:assert/strict");
+beforeEach(require("../../spec/spec-helper").prepare);
+const { typeText } = require("../../spec/editor-input");
+describe("Autocomplete popup layout", () => {
+  let editor, editorView, manager, list, view;
+
+  const frames = async (count = 4) => {
+    for (let index = 0; index < count; index++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  };
+  const show = (items) => {
+    list.changeItems(items);
+    list.show(editor, { prefix: "k" });
+    view = list.suggestionListElement;
+  };
+  const suggestions = (count = 30) =>
+    Array.from({ length: count }, (_, index) => ({
+      text: `keyword${index}`,
+      type: "variable",
+      replacementPrefix: "k",
+      leftLabel: "Auto-import",
+      rightLabel: "module",
+    }));
+  const geometry = () => {
+    const rect = view.element.getBoundingClientRect();
+    const word = view.ol.querySelector(".word-container").getBoundingClientRect();
+    return { width: rect.width, height: rect.height, left: rect.left, word: word.left };
+  };
+
+  beforeEach(async () => {
+    const textGrammarPackage = await lumine.packages.activatePackage("language-text");
+    await textGrammarPackage.resourceLoadPromise;
+    view = null;
+
+    // The shared spec helper replaces the schedulers with immediate calls.
+    // Layout regressions need the real document update and browser frames.
+    if (lumine.views.readDocument?.mock) lumine.views.readDocument.mock.restore();
+    if (lumine.views.updateDocument?.mock) lumine.views.updateDocument.mock.restore();
+    lumine.config.set("autocomplete.enableAutoActivation", false);
+    lumine.config.set("autocomplete.maxVisibleSuggestions", 10);
+    lumine.config.set("autocomplete.suggestionListFollows", "Word");
+    globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
+    editor = await lumine.workspace.open("");
+    editorView = lumine.views.getView(editor);
+    editorView.setUpdatedSynchronously(false);
+    typeText(editor, "k");
+    editorView.focus();
+    const pack = await lumine.packages.activatePackage("autocomplete");
+    manager = pack.mainModule.autocompleteManager;
+    list = manager.suggestionList;
+    await frames();
+  });
+
+  afterEach(async () => {
+    manager.cancelNewSuggestionsRequest();
+    list.hide();
+    await frames(2);
+  });
+
+  it("exposes the active option on the focused input and restores its attributes on close", async () => {
+    const input = editorView.getInputElement();
+    assert.equal(document.activeElement, input);
+    input.setAttribute("role", "textbox");
+    show(suggestions(2));
+    await frames();
+
+    assert.equal(input.getAttribute("role"), "combobox");
+    assert.equal(input.getAttribute("aria-autocomplete"), "list");
+    assert.equal(input.getAttribute("aria-expanded"), "true");
+    assert.equal(input.getAttribute("aria-controls"), view.ol.id);
+    assert.equal(view.ol.getAttribute("role"), "listbox");
+
+    const firstOption = view.ol.children[0];
+    const secondOption = view.ol.children[1];
+    assert.equal(input.getAttribute("aria-activedescendant"), firstOption.id);
+    assert.equal(firstOption.getAttribute("role"), "option");
+    assert.equal(firstOption.getAttribute("aria-selected"), "true");
+
+    list.setSelectedIndex(1);
+    await frames();
+    assert.equal(input.getAttribute("aria-activedescendant"), secondOption.id);
+    assert.equal(firstOption.getAttribute("aria-selected"), "false");
+    assert.equal(secondOption.getAttribute("aria-selected"), "true");
+
+    list.hide();
+    assert.equal(input.getAttribute("role"), "textbox");
+    assert.equal(input.getAttribute("aria-activedescendant"), null);
+    assert.equal(input.getAttribute("aria-controls"), null);
+    assert.equal(input.getAttribute("aria-expanded"), null);
+  });
+
+  it("leaves focus in a sibling control after the editor blurs", async () => {
+    show(suggestions(2));
+    await frames();
+    const otherInput = document.createElement("input");
+    globalThis.attachToDOM(otherInput);
+    otherInput.focus();
+    await frames();
+
+    assert.equal(document.activeElement, otherInput);
+    assert.equal(lumine.workspace.getActiveTextEditor(), editor);
+    assert.equal(list.isActive(), false);
+    assert.equal(editorView.classList.contains("autocomplete-active"), false);
+  });
+
+  it("releases the old editor's bindings when the popup is remounted in the same frame", async () => {
+    const other = lumine.workspace.buildTextEditor();
+    try {
+      globalThis.attachToDOM(other.getElement());
+      show(suggestions(2));
+      await frames();
+
+      list.show(other, { prefix: "k" });
+      await frames();
+
+      assert.equal(list.activeEditor, other);
+      assert.equal(editorView.classList.contains("autocomplete-active"), false);
+      assert.equal(editorView.getInputElement().hasAttribute("aria-activedescendant"), false);
+      assert.equal(lumine.commands.canDispatch(editorView, "autocomplete:confirm"), false);
+      assert.equal(other.getElement().classList.contains("autocomplete-active"), true);
+    } finally {
+      list.hide();
+      other.destroy();
+    }
+  });
+
+  it("keeps a selection made before the popup's first measurement", async () => {
+    const reads = [];
+    const readDocument = mock.method(lumine.views, "readDocument", (callback) =>
+      reads.push(callback),
+    );
+    try {
+      show(suggestions(2));
+      assert.equal(view.hasRendered, true);
+      await frames(2);
+      assert.equal(view.uiProps, undefined);
+      assert.equal(view.ol.children.length, 2);
+      view.setSelectedIndex(1);
+      assert.doesNotThrow(() => view.renderSelectedItem());
+      assert.ok(view.selectedLi.textContent.includes("keyword1"));
+
+      readDocument.mock.restore();
+      for (const read of reads) read();
+      await frames();
+      assert.ok(view.uiProps.itemHeight > 0);
+      assert.equal(view.selectedIndex, 1);
+      assert.equal(view.selectedLi, view.ol.children[1]);
+    } finally {
+      readDocument.mock.restore();
+    }
+  });
+
+  it("leaves detached rows unconstrained until the editor mounts the popup", async () => {
+    view = list.suggestionListElement;
+    const items = suggestions(2);
+    items[0].description = "m".repeat(40);
+    list.changeItems(items);
+    await frames();
+    assert.equal(view.ol.children.length, 2);
+    assert.equal(view.element.isConnected, false);
+    assert.equal(view.uiProps, undefined);
+    assert.equal(view.element.style.width, "");
+    assert.equal(view.ol.style.tableLayout, "");
+
+    list.show(editor, { prefix: "k" });
+    await frames();
+    assert.equal(view.element.isConnected, true);
+    assert.ok(view.uiProps.itemHeight > 0);
+    assert.ok(view.uiProps.width > 0);
+    assert.equal(view.element.style.width, `${view.uiProps.width}px`);
+  });
+
+  it("keeps the popup and word column in place when wider deferred rows are rendered", async () => {
+    const items = suggestions();
+    items[items.length - 1].text = "keyword_with_a_much_longer_name_than_the_visible_rows";
+    items[items.length - 1].rightLabel = "a_longer_module_name";
+    items[items.length - 1].leftLabel = "Imported from a much longer module name";
+    items[items.length - 1].displayTextDetail = "(first_argument: string, second_argument: string)";
+    show(items);
+    await frames();
+    const before = geometry();
+    assert.ok(
+      Math.abs(
+        parseFloat(view.element.style.marginLeft) +
+          view.ol.firstChild.querySelector(".word-container").offsetLeft,
+      ) < 1,
+    );
+
+    view.scroller.scrollTop = view.ol.firstChild.offsetHeight;
+    await frames(8);
+
+    assert.equal(view.ol.childNodes.length, items.length);
+    const after = geometry();
+    assert.ok(Math.abs(after.width - before.width) < 0.5 * 10 ** -0);
+    assert.ok(Math.abs(after.left - before.left) < 0.5 * 10 ** -0);
+    assert.ok(Math.abs(after.word - before.word) < 0.5 * 10 ** -0);
+    assert.equal(view.ol.lastChild.offsetHeight, view.ol.firstChild.offsetHeight);
+  });
+
+  it("reserves the capped scroll range before deferred rows render", async () => {
+    lumine.config.set("autocomplete.maxSuggestions", 120);
+    show(suggestions(250));
+    await frames();
+    const rowHeight = view.ol.firstChild.offsetHeight;
+    const initialHeight = view.scroller.scrollHeight;
+    const viewportHeight = view.scroller.clientHeight;
+    assert.equal(view.ol.children.length, 11);
+    assert.ok(Math.abs(initialHeight - 120 * rowHeight) < 0.5 * 10 ** -0);
+
+    view.scroller.scrollTop = rowHeight;
+    await frames(8);
+
+    assert.equal(view.ol.children.length, 120);
+    assert.equal(view.scroller.scrollHeight, initialHeight);
+    assert.equal(view.scroller.clientHeight, viewportHeight);
+    assert.equal(view.scroller.scrollTop, rowHeight);
+  });
+
+  it("reaches the last suggestion on the first scrollbar drag to the bottom", async () => {
+    show(suggestions(200));
+    await frames();
+    assert.equal(view.ol.children.length, 11);
+    const target = 200 * view.ol.firstChild.offsetHeight - view.scroller.clientHeight;
+    view.scroller.scrollTop = view.scroller.scrollHeight - view.scroller.clientHeight;
+    await frames(4);
+
+    assert.equal(view.scroller.scrollTop, target);
+    assert.equal(view.ol.lastChild.querySelector(".word").textContent, "keyword199");
+    const viewport = view.scroller.getBoundingClientRect();
+    const last = view.ol.lastChild.getBoundingClientRect();
+    assert.ok(Math.abs(last.bottom - viewport.bottom) < 0.5 * 10 ** -0);
+  });
+
+  it("preserves the scroll range with fractional row heights", async () => {
+    show(suggestions(120));
+    view.element.style.fontSize = "15.25px";
+    await frames();
+    const rowHeight = view.ol.firstChild.getBoundingClientRect().height;
+    const initialHeight = view.scroller.scrollHeight;
+    assert.equal(initialHeight, Math.round(120 * rowHeight));
+    assert.notEqual(rowHeight % 1, 0);
+    view.scroller.scrollTop = 50;
+    await frames(8);
+
+    assert.equal(view.scroller.scrollHeight, initialHeight);
+    assert.equal(view.scroller.scrollTop, 50);
+  });
+
+  it("does not render deferred completion rows when only documentation is scrolled", async () => {
+    const items = suggestions();
+    items[0].descriptionMarkdown = Array.from(
+      { length: 40 },
+      (_, index) => `Paragraph ${index}.`,
+    ).join("\n\n");
+    items[items.length - 1].text = "keyword_with_a_much_longer_name_than_the_visible_rows";
+    show(items);
+    await frames();
+    const before = geometry();
+    const rowCount = view.ol.childNodes.length;
+
+    view.descriptionContent.scrollTop = 40;
+    await frames(8);
+
+    assert.ok(view.descriptionContent.scrollTop > 0);
+    assert.equal(view.ol.childNodes.length, rowCount);
+    assert.ok(Math.abs(geometry().width - before.width) < 0.5 * 10 ** -0);
+  });
+
+  it("uses shared scrollbars for the mounted list and late documentation until dismissal", async () => {
+    const items = suggestions();
+    show(items);
+    await frames(8);
+    const tracks = () =>
+      view.element.querySelectorAll(".lumine-scrollbar-overlay.is-gutter .vertical.is-scrollable");
+    assert.equal(view.scroller.closest("lumine-text-editor"), editorView);
+    assert.equal(view.scroller.classList.contains("lumine-scrollport-gutter"), true);
+    assert.equal(tracks().length, 1);
+
+    list.replaceItem(items[0], { ...items[0], description: "Documentation.\n".repeat(80) });
+    await frames();
+    assert.equal(view.descriptionContent.classList.contains("lumine-scrollport-gutter"), true);
+    assert.equal(tracks().length, 2);
+    for (const track of tracks()) {
+      const { top, height } = track.getBoundingClientRect();
+      assert.ok(height > 0);
+      assert.equal(getComputedStyle(track.querySelector(".scrollbar-thumb")).cursor, "default");
+      for (const type of ["pointerdown", "pointerup"]) {
+        track.dispatchEvent(new PointerEvent(type, { bubbles: true, clientY: top + height / 2 }));
+      }
+    }
+    assert.ok(view.scroller.scrollTop > 0);
+    assert.ok(view.descriptionContent.scrollTop > 0);
+    assert.equal(list.getSelectedItem(), items[0]);
+
+    list.setSelectedIndex(1);
+    await frames();
+    assert.equal(tracks().length, 1);
+    list.hide();
+    await frames();
+    assert.equal(view.element.querySelector(".lumine-scrollbar-overlay"), null);
+    assert.equal(view.scroller.classList.contains("lumine-scrollport"), false);
+    assert.equal(view.descriptionContent.classList.contains("lumine-scrollport"), false);
+    show(items);
+    await frames(8);
+    assert.equal(tracks().length, 2);
+  });
+
+  it("rebinds a delayed code block scrollbar without managing an embedded editor", async () => {
+    const items = suggestions(2);
+    let resolveBlock;
+    items[0].descriptionMarkdown = "```js\nkeyword()\n```";
+    items[0].descriptionCodeBlockRenderer = () =>
+      new Promise((resolve) => (resolveBlock = resolve));
+    items[1].descriptionMarkdown = "```js\nother()\n```";
+    show(items);
+    await frames(8);
+    const original = view.descriptionContent.querySelector("pre");
+    assert.equal(original.classList.contains("lumine-scrollport-gutter"), true);
+
+    const replacement = document.createElement("pre");
+    replacement.style.width = "180px";
+    replacement.textContent = "keyword".repeat(120);
+    resolveBlock(replacement);
+    await frames();
+    assert.equal(original.classList.contains("lumine-scrollport"), false);
+    assert.equal(replacement.classList.contains("lumine-scrollport-gutter"), true);
+    const track = view.element.querySelector(".lumine-scrollbar-overlay .horizontal.is-scrollable");
+    assert.ok(track.getBoundingClientRect().width > 0);
+
+    list.setSelectedIndex(1);
+    await frames();
+    assert.equal(replacement.classList.contains("lumine-scrollport"), false);
+    const embedded = view.descriptionContent.querySelector("lumine-text-editor");
+    assert.equal(embedded.classList.contains("lumine-scrollport"), false);
+    assert.equal(embedded.querySelector(".lumine-scrollport"), null);
+  });
+
+  for (const count of [6, 30]) {
+    it(`keeps a consistent icon gap without labels before and after details resolve (${count} rows)`, async () => {
+      const words = ["page", "Page", "Passenger", "spacing", "prevailing", "accompanying"];
+      const items = Array.from({ length: count }, (_, index) => ({
+        text: words[index] || `buffer_word_${index}`,
+        type: index < 2 ? "variable" : undefined,
+        replacementPrefix: "k",
+      }));
+      const expectGap = (stage) => {
+        for (const index of [0, 1]) {
+          const row = view.ol.childNodes[index];
+          const cell = row.querySelector(".icon-container");
+          const icon = cell.querySelector(".icon").getBoundingClientRect();
+          const word = row.querySelector(".word").getBoundingClientRect();
+          const padding = parseFloat(getComputedStyle(cell).paddingRight);
+          assert.ok(
+            Math.abs(word.left - icon.right - padding) < 0.5 * 10 ** -0,
+            `${stage}, row ${index}`,
+          );
+        }
+        const wordPositions = Array.from(
+          view.ol.children,
+          (row) => row.querySelector(".word").getBoundingClientRect().left,
+        );
+        assert.ok(Math.max(...wordPositions) - Math.min(...wordPositions) < 1);
+      };
+      show(items);
+      await frames();
+      const before = geometry();
+      expectGap("initial");
+
+      list.replaceItem(items[0], { ...items[0], description: "Resolved page documentation." });
+      await frames();
+
+      expectGap("resolved");
+      assert.ok(Math.abs(geometry().word - before.word) < 0.5 * 10 ** -0);
+      assert.ok(Math.abs(geometry().width - before.width) < 0.5 * 10 ** -0);
+    });
+  }
+
+  it("keeps a small icon gap when documentation makes the popup wider than its rows", async () => {
+    const words = [
+      "section",
+      "Section",
+      "sectional",
+      "sections",
+      "EffSectionWidth",
+      "Inspection",
+      "inspection",
+    ];
+    const items = words.map((text, index) => ({
+      text,
+      type: index < 2 ? "variable" : undefined,
+      description: index === 0 ? "LongDocumentationWord".repeat(5) : undefined,
+      replacementPrefix: "k",
+    }));
+    show(items);
+    await frames();
+    assert.ok(geometry().width > 450);
+    view.setSelectedIndex(3);
+    await frames();
+    list.replaceItem(items[0], { ...items[0], description: "Resolved section documentation." });
+    await frames();
+
+    const row = view.ol.firstChild;
+    const cell = row.querySelector(".icon-container");
+    const icon = cell.querySelector(".icon").getBoundingClientRect();
+    const word = row.querySelector(".word").getBoundingClientRect();
+    assert.ok(
+      Math.abs(word.left - icon.right - parseFloat(getComputedStyle(cell).paddingRight)) <
+        0.5 * 10 ** -0,
+    );
+  });
+
+  it("drops old label widths when pooled rows reopen with no labels", async () => {
+    show([
+      {
+        text: "old",
+        type: "variable",
+        leftLabel: "Long previous annotation",
+        replacementPrefix: "k",
+      },
+    ]);
+    await frames();
+    list.changeItems(null);
+    list.hide();
+    await frames();
+    show([
+      { text: "section", type: "variable", replacementPrefix: "k" },
+      { text: "Section", type: "variable", replacementPrefix: "k" },
+      { text: "sectional", replacementPrefix: "k" },
+      { text: "sections", replacementPrefix: "k" },
+    ]);
+    await frames();
+
+    const row = view.ol.firstChild;
+    const cell = row.querySelector(".icon-container");
+    const icon = cell.querySelector(".icon").getBoundingClientRect();
+    const word = row.querySelector(".word").getBoundingClientRect();
+    assert.ok(
+      Math.abs(word.left - icon.right - parseFloat(getComputedStyle(cell).paddingRight)) <
+        0.5 * 10 ** -0,
+    );
+    assert.equal(row.querySelector(".left-label").clientWidth, 0);
+  });
+
+  for (const count of [6, 30]) {
+    it(`measures labels added after opening and after reopening (${count} rows)`, async () => {
+      const items = suggestions(count).map(({ text, type, replacementPrefix }) => ({
+        text,
+        type,
+        replacementPrefix,
+      }));
+      show(items);
+      await frames();
+      const resolved = { ...items[0], leftLabel: "Resolved variable type" };
+      list.replaceItem(items[0], resolved);
+      await frames();
+
+      const label = view.ol.firstChild.querySelector(".left-label");
+      assert.ok(label.clientWidth > 60);
+      const labelWidth = label.clientWidth;
+      const measured = geometry();
+      assert.ok(
+        view.ol.firstChild.querySelector(".word").getBoundingClientRect().left >=
+          label.getBoundingClientRect().right,
+      );
+
+      list.hide();
+      await frames();
+      show([resolved, ...items.slice(1)]);
+      await frames();
+
+      assert.ok(
+        Math.abs(view.ol.firstChild.querySelector(".left-label").clientWidth - labelWidth) <
+          0.5 * 10 ** -0,
+      );
+      assert.ok(Math.abs(geometry().width - measured.width) < 0.5 * 10 ** -0);
+      assert.ok(Math.abs(geometry().word - measured.word) < 0.5 * 10 ** -0);
+    });
+  }
+
+  it("reserves columns for icons and labels that occur only in deferred rows", async () => {
+    const items = suggestions().map(({ text, replacementPrefix }) => ({ text, replacementPrefix }));
+    items[items.length - 1] = {
+      ...items[items.length - 1],
+      type: "function",
+      leftLabel: "Auto-import",
+      rightLabel: "later_module",
+    };
+    show(items);
+    await frames();
+    const before = geometry();
+    assert.equal(view.ol.querySelector(".sizing-row"), null);
+    view.scroller.scrollTop = view.ol.firstChild.offsetHeight;
+    await frames(8);
+
+    const row = view.ol.lastChild;
+    const icon = row.querySelector(".icon").getBoundingClientRect();
+    const label = row.querySelector(".left-label").getBoundingClientRect();
+    assert.ok(row.querySelector(".left-label").clientWidth > 30);
+    assert.ok(row.querySelector(".right-label").clientWidth > 30);
+    assert.ok(icon.right <= label.left + 1);
+    assert.ok(Math.abs(geometry().width - before.width) < 0.5 * 10 ** -0);
+    assert.ok(Math.abs(geometry().word - before.word) < 0.5 * 10 ** -0);
+  });
+
+  it("never inserts another suggestion's documentation while opening", async () => {
+    view = list.suggestionListElement;
+    await frames();
+    const items = suggestions(2);
+    items[0].descriptionMarkdown = "Selected documentation.\n\n```python\nk = 1\n```";
+    items[1].descriptionMarkdown = "UNSELECTED_DOCUMENTATION ".repeat(40);
+    const inserted = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        inserted.push(...Array.from(record.addedNodes, (node) => node.textContent));
+      }
+    });
+    observer.observe(view.descriptionContent, { childList: true });
+    try {
+      show(items);
+      await frames(8);
+
+      assert.ok(!inserted.join("\n").includes("UNSELECTED_DOCUMENTATION"));
+      assert.ok(view.descriptionContent.textContent.includes("Selected documentation."));
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it("uses the editor font throughout a provider-rendered documentation code block", async () => {
+    const items = suggestions(1);
+    items[0].descriptionMarkdown = "```python\ndef section(...) -> Section\n```";
+    items[0].descriptionCodeBlockRenderer = async ({ text }) => {
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      const span = document.createElement("span");
+      span.className = "syntax--source syntax--python";
+      span.textContent = text;
+      code.appendChild(span);
+      pre.appendChild(code);
+      return pre;
+    };
+    show(items);
+    view.element.style.setProperty("--editor-font-size", "18px");
+    view.element.style.setProperty("--editor-font-family", "monospace");
+    await frames();
+    const pre = view.descriptionContent.querySelector("pre");
+    assert.notEqual(pre, null);
+    assert.equal(getComputedStyle(pre).fontSize, "18px");
+    assert.equal(getComputedStyle(pre.querySelector("code")).fontSize, "18px");
+    assert.equal(getComputedStyle(pre.querySelector("span")).fontSize, "18px");
+    assert.equal(getComputedStyle(pre.querySelector("code")).fontFamily, "monospace");
+  });
+
+  it("preserves the embedded code editor when unchanged documentation is measured again", async () => {
+    const items = suggestions(2);
+    items[0].descriptionMarkdown = "Selected documentation.\n\n```python\nk = 1\n```";
+    show(items);
+    await frames(8);
+    const codeElement = view.descriptionContent.querySelector("lumine-text-editor");
+    assert.notEqual(codeElement, null);
+    const codeEditor = codeElement.getModel();
+
+    lumine.views.readDocument(() => view.readUIPropsFromDOM());
+    await frames();
+
+    assert.equal(view.descriptionContent.querySelector("lumine-text-editor"), codeElement);
+    assert.equal(codeEditor.isDestroyed(), false);
+  });
+
+  it("removes old deferred rows and resets scrolling when the list is replaced", async () => {
+    show(suggestions(40));
+    await frames();
+    view.scroller.scrollTop = view.ol.firstChild.offsetHeight;
+    await frames(8);
+    assert.equal(view.ol.childNodes.length, 40);
+    view.scroller.scrollTop = 200;
+    await frames(2);
+
+    const items = suggestions(30).map((item) => ({ ...item, text: `new_${item.text}` }));
+    show(items);
+    await frames();
+
+    assert.equal(view.scroller.scrollTop, 0);
+    assert.equal(view.ol.childNodes.length, 11);
+    assert.ok(!view.ol.textContent.includes("keyword11"));
+    assert.equal(view.ol.firstChild.classList.contains("selected"), true);
+  });
+
+  it("renders a preselected deferred row before the popup is shown", async () => {
+    const items = suggestions();
+    items[20].preselect = true;
+    items[20].description = "Preselected documentation.";
+    show(items);
+    await frames();
+
+    assert.equal(view.selectedIndex, 20);
+    assert.notEqual(view.ol.childNodes[20], undefined);
+    assert.equal(view.ol.childNodes[20]?.classList.contains("selected"), true);
+    assert.equal(view.descriptionContent.textContent, "Preselected documentation.");
+  });
+
+  it("keeps row indexes when deferred selection is queued before layout measurement", async () => {
+    show(suggestions());
+    await frames();
+    const items = suggestions().map((item) => ({ ...item, text: `new_${item.text}` }));
+    list.changeItems(items);
+    view.setSelectedIndex(11);
+    await frames(8);
+
+    assert.equal(view.ol.childNodes.length, items.length);
+    assert.equal(view.ol.querySelector(".sizing-row"), null);
+    assert.deepEqual(
+      Array.from(view.ol.children, (row) => row.querySelector(".word").textContent),
+      items.map((item) => item.text),
+    );
+    assert.equal(view.ol.childNodes[11].classList.contains("selected"), true);
+  });
+
+  it("opens with stable geometry across browser frames with markdown code blocks", async () => {
+    const items = suggestions();
+    items[0].descriptionMarkdown = "Selected documentation.\n\n```python\nk = 1\n```";
+    const samples = [];
+    let frame;
+    const sample = () => {
+      if (view?.element.isConnected && view.ol.childNodes.length) samples.push(geometry());
+      frame = requestAnimationFrame(sample);
+    };
+    frame = requestAnimationFrame(sample);
+    try {
+      show(items);
+      await frames(12);
+
+      assert.ok(samples.length > 1);
+      for (const prop of ["width", "height", "left", "word"]) {
+        const values = samples.map((entry) => entry[prop]);
+        assert.ok(Math.max(...values) - Math.min(...values) <= 1, prop);
+      }
+    } finally {
+      cancelAnimationFrame(frame);
+    }
+  });
+
+  it("selects on middle click without entering autoscroll or confirming", async () => {
+    const items = suggestions(2);
+    items[1].description = "Middle-click selection.";
+    show(items);
+    await frames();
+    const row = view.ol.childNodes[1];
+    const target = row.querySelector(".word");
+    const down = new MouseEvent("mousedown", {
+      button: 1,
+      bubbles: true,
+      cancelable: true,
+    });
+    const up = new MouseEvent("mouseup", {
+      button: 1,
+      bubbles: true,
+      cancelable: true,
+    });
+    target.dispatchEvent(down);
+    target.dispatchEvent(up);
+    await frames();
+
+    assert.equal(down.defaultPrevented, true);
+    assert.equal(up.defaultPrevented, true);
+    assert.equal(view.selectedIndex, 1);
+    assert.equal(row.classList.contains("selected"), true);
+    assert.equal(view.descriptionContent.textContent, "Middle-click selection.");
+    assert.equal(list.isActive(), true);
+    assert.equal(editor.getText(), "k");
+  });
+
+  it("also suppresses middle-button autoscroll on empty list space", async () => {
+    show(suggestions(2));
+    await frames();
+    const down = new MouseEvent("mousedown", {
+      button: 1,
+      bubbles: true,
+      cancelable: true,
+    });
+    view.scroller.dispatchEvent(down);
+
+    assert.equal(down.defaultPrevented, true);
+    assert.equal(view.selectedIndex, 0);
+    assert.equal(list.isActive(), true);
+    assert.equal(editor.getText(), "k");
+  });
+
+  it("does not select or confirm a suggestion on right click", async () => {
+    show(suggestions(2));
+    await frames();
+    const target = view.ol.childNodes[1].querySelector(".word");
+    for (const type of ["mousedown", "mouseup"]) {
+      target.dispatchEvent(new MouseEvent(type, { button: 2, bubbles: true, cancelable: true }));
+    }
+    await frames();
+
+    assert.equal(view.selectedIndex, 0);
+    assert.equal(list.isActive(), true);
+    assert.equal(editor.getText(), "k");
+  });
+});

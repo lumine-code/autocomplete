@@ -1,12 +1,12 @@
 const { typeText } = require("./editor-input");
-beforeEach(() => {
-  spyOn(lumine.views, "readDocument").and.callFake((fn) => fn());
-  spyOn(lumine.views, "updateDocument").and.callFake((fn) => fn());
+function prepare(t) {
+  t.mock.method(lumine.views, "readDocument", (fn) => fn());
+  t.mock.method(lumine.views, "updateDocument", (fn) => fn());
   lumine.config.set("autocomplete.minimumWordLength", 1);
   lumine.config.set("autocomplete.suggestionListFollows", "Word");
   lumine.config.set("autocomplete.useCoreMovementCommands", true);
   lumine.config.set("autocomplete.includeCompletionsFromAllBuffers", false);
-});
+}
 
 function waitForAutocomplete(editor) {
   const editorView = lumine.views.getView(editor);
@@ -98,6 +98,7 @@ function timeoutPromise(timeout) {
 }
 
 module.exports = {
+  prepare,
   conditionPromise,
   timeoutPromise,
   triggerAutocompletion,
