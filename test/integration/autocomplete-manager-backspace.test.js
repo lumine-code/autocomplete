@@ -1,12 +1,7 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-beforeEach(require("../../spec/spec-helper").prepare);
-let clock;
-beforeEach((t) => {
-  clock = t.mock.timers;
-  clock.enable({ apis: ["Date", "setTimeout", "setInterval"] });
-  t.mock.method(window, "clearTimeout");
-});
+const { prepare, watchActivationTimers } = require("../../spec/spec-helper");
+beforeEach(prepare);
 const { typeText, deleteText } = require("../../spec/editor-input");
 
 describe("Autocomplete Manager deleting a prefix", () => {
@@ -53,9 +48,13 @@ describe("Autocomplete Manager deleting a prefix", () => {
     mock.method(manager, "findSuggestions");
   });
 
-  afterEach(() => {
-    manager.cancelSuggestions();
-    registration.dispose();
+  afterEach((t) => {
+    try {
+      manager.cancelSuggestions();
+      registration.dispose();
+    } finally {
+      t.mock.timers.reset();
+    }
   });
 
   for (const backspaceTriggersAutocomplete of [false, true]) {
@@ -125,7 +124,8 @@ describe("Autocomplete Manager deleting a prefix", () => {
     assert.equal(manager.currentSuggestionsPromise, null);
   });
 
-  it("cancels a delayed refresh when the last character is deleted", async () => {
+  it("cancels a delayed refresh when the last character is deleted", async (t) => {
+    const clock = watchActivationTimers(t);
     await type("k");
     lumine.config.set("autocomplete.autoActivationDelay", 1000);
     typeText(editor, "e");

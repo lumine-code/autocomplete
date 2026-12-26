@@ -8,6 +8,15 @@ function prepare(t) {
   lumine.config.set("autocomplete.includeCompletionsFromAllBuffers", false);
 }
 
+// Use a function spy so resetting the timer APIs also removes the spy.
+// A method spy would restore the retired mock clearTimeout at test teardown.
+function watchActivationTimers(t) {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ["setTimeout"] });
+  window.clearTimeout = t.mock.fn(window.clearTimeout);
+  return clock;
+}
+
 function waitForAutocomplete(editor) {
   const editorView = lumine.views.getView(editor);
 
@@ -99,6 +108,7 @@ function timeoutPromise(timeout) {
 
 module.exports = {
   prepare,
+  watchActivationTimers,
   conditionPromise,
   timeoutPromise,
   triggerAutocompletion,

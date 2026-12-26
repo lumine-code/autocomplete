@@ -1,12 +1,7 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-beforeEach(require("../../spec/spec-helper").prepare);
-let clock;
-beforeEach((t) => {
-  clock = t.mock.timers;
-  clock.enable({ apis: ["Date", "setTimeout", "setInterval"] });
-  t.mock.method(window, "clearTimeout");
-});
+const { prepare, timeoutPromise, watchActivationTimers } = require("../../spec/spec-helper");
+beforeEach(prepare);
 const { typeText } = require("../../spec/editor-input");
 
 describe("Autocomplete cancellation", () => {
@@ -55,12 +50,24 @@ describe("Autocomplete cancellation", () => {
     mock.method(manager, "findSuggestions");
   });
 
-  afterEach(() => {
-    manager.cancelSuggestions();
-    registration.dispose();
-    otherEditor?.destroy();
-    otherEditor = null;
+  afterEach((t) => {
+    try {
+      manager.cancelSuggestions();
+      registration.dispose();
+    } finally {
+      t.mock.timers.reset();
+      otherEditor?.destroy();
+      otherEditor = null;
+    }
   });
+
+  // Open the target before scheduling a request so window creation cannot
+  // race the activation or confirmation deadline.
+  async function prepareOtherEditor() {
+    otherEditor = await lumine.workspace.open("", { split: "right" });
+    editorView.focus();
+    assert.equal(manager.editor, editor);
+  }
 
   function column(count) {
     editor.setText("text\n".repeat(count));
@@ -69,7 +76,8 @@ describe("Autocomplete cancellation", () => {
     drag.commit();
   }
 
-  it("coalesces a large column burst before consulting automatic providers", async () => {
+  it("coalesces a large column burst before consulting automatic providers", async (t) => {
+    t.mock.method(window, "clearTimeout");
     column(1000);
     typeText(editor, "a");
     const timer = manager.delayTimeout;
@@ -77,7 +85,7 @@ describe("Autocomplete cancellation", () => {
     typeText(editor, "b");
     globalThis.assertCalledWith(window.clearTimeout, timer);
     assert.equal(manager.findSuggestions.mock.callCount(), 0);
-    clock.tick(1);
+    await timeoutPromise(1);
     assert.equal(requests.length, 1);
     assert.deepEqual(requests[0].options.bufferPosition.toArray(), [999, 4]);
     requests[0].completion = latestCompletion();
@@ -85,15 +93,17 @@ describe("Autocomplete cancellation", () => {
   });
 
   it("cancels a deferred column request on movement or a change of editor", async () => {
+    await prepareOtherEditor();
     column(64);
     typeText(editor, "a");
     editor.moveLeft();
-    clock.tick(1);
+    await timeoutPromise(1);
     assert.equal(manager.findSuggestions.mock.callCount(), 0);
     typeText(editor, "b");
-    otherEditor = await lumine.workspace.open("");
+    assert.notEqual(manager.delayTimeout, null);
     lumine.views.getView(otherEditor).focus();
-    clock.tick(1);
+    assert.equal(manager.editor, otherEditor);
+    await timeoutPromise(1);
     assert.equal(manager.findSuggestions.mock.callCount(), 0);
   });
 
@@ -112,7 +122,7 @@ describe("Autocomplete cancellation", () => {
     assert.equal(requests.length, 2);
     assert.equal(requests[1].options.activatedManually, true);
     requests[1].completion = latestCompletion();
-    clock.tick(1);
+    await timeoutPromise(1);
     assert.equal(requests.length, 2);
     await resolveRequest(1);
   });
@@ -147,7 +157,8 @@ describe("Autocomplete cancellation", () => {
     assert.equal(manager.suggestionList.activeEditor, editor);
   });
 
-  it("cancels the activation timer and schedules a new one for later typing", async () => {
+  it("cancels the activation timer and schedules a new one for later typing", async (t) => {
+    const clock = watchActivationTimers(t);
     lumine.config.set("autocomplete.autoActivationDelay", 1000);
     typeText(editor, "a");
     const timer = manager.delayTimeout;
@@ -170,7 +181,9 @@ describe("Autocomplete cancellation", () => {
     assert.equal(manager.suggestionList.activeEditor, editor);
   });
 
-  it("cancels a delayed request when focus moves to a non-editor input", () => {
+  it("cancels a delayed request when focus moves to a non-editor input", (t) => {
+    const clock = t.mock.timers;
+    clock.enable({ apis: ["setTimeout"] });
     const control = document.createElement("input");
     lumine.workspace.getElement().append(control);
     try {
@@ -227,7 +240,7 @@ describe("Autocomplete cancellation", () => {
     requests[0].completion = latestCompletion();
     assert.deepEqual(requests[0].options.bufferPosition.toArray(), [0, 7]);
     assert.equal(requests[0].options.activatedManually, true);
-    clock.tick(1);
+    await timeoutPromise(1);
     await resolveRequest(0, "this");
 
     assert.equal(manager.suggestionList.activeEditor, editor);
@@ -274,7 +287,8 @@ describe("Autocomplete cancellation", () => {
     );
   });
 
-  it("clears pending activation when the package is deactivated", async () => {
+  it("clears pending activation when the package is deactivated", async (t) => {
+    const clock = watchActivationTimers(t);
     lumine.config.set("autocomplete.autoActivationDelay", 1000);
     typeText(editor, "a");
     const timer = manager.delayTimeout;
@@ -290,7 +304,7 @@ describe("Autocomplete cancellation", () => {
   describe("while confirmation waits for suggestion details", () => {
     let resolveDetails, suggestion, confirmed;
 
-    beforeEach(async () => {
+    async function beginConfirmation() {
       provider.getSuggestionDetailsOnSelect = () =>
         new Promise((resolve) => {
           resolveDetails = resolve;
@@ -301,7 +315,7 @@ describe("Autocomplete cancellation", () => {
       suggestion = manager.suggestionList.items[0];
       assert.equal(manager.pendingDetails.has(suggestion), true);
       confirmed = manager.confirm(suggestion);
-    });
+    }
 
     const finishDetails = () => {
       resolveDetails({
@@ -320,6 +334,7 @@ describe("Autocomplete cancellation", () => {
     };
 
     it("does not insert completion text or additional edits after cancellation", async () => {
+      await beginConfirmation();
       lumine.commands.dispatch(editorView, "autocomplete:cancel");
       await finishDetails();
 
@@ -328,6 +343,7 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("does not apply a waiting confirmation after a non-editor input gains focus", async () => {
+      await beginConfirmation();
       const control = document.createElement("input");
       lumine.workspace.getElement().append(control);
       try {
@@ -343,8 +359,9 @@ describe("Autocomplete cancellation", () => {
 
     for (const returnFocus of [false, true]) {
       it(`does not insert in either editor after focus switches ${returnFocus ? "away and back" : "away"}`, async () => {
+        await prepareOtherEditor();
+        await beginConfirmation();
         lumine.config.set("autocomplete.enableAutoActivation", false);
-        otherEditor = await lumine.workspace.open("");
         const otherView = lumine.views.getView(otherEditor);
         otherView.focus();
         typeText(otherEditor, "a");
@@ -358,6 +375,7 @@ describe("Autocomplete cancellation", () => {
     }
 
     it("does not insert after typing starts a newer suggestion request", async () => {
+      await beginConfirmation();
       type("b");
       assert.equal(requests.length, 2);
       await finishDetails();
@@ -371,6 +389,7 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("does not apply old edits after the buffer changes away from the cursor", async () => {
+      await beginConfirmation();
       editor.getBuffer().append("\nother edit");
       await finishDetails();
 
@@ -378,6 +397,7 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("does not insert after the cursor moves during confirmation", async () => {
+      await beginConfirmation();
       editor.setCursorBufferPosition([0, 0]);
       await finishDetails();
 
@@ -385,13 +405,17 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("still inserts the completion and additional edits when the context stays current", async () => {
+      await beginConfirmation();
       await finishDetails();
 
       assert.equal(editor.getText(), "imported\nabout");
       expectClosed();
     });
 
-    it("inserts the available completion when the details deadline expires", async () => {
+    it("inserts the available completion when the details deadline expires", async (t) => {
+      const clock = t.mock.timers;
+      clock.enable({ apis: ["setTimeout"] });
+      await beginConfirmation();
       clock.tick(199);
       await new Promise((resolve) => process.nextTick(resolve));
       assert.equal(editor.getText(), "a");
@@ -410,7 +434,7 @@ describe("Autocomplete cancellation", () => {
   describe("when a commit character confirms with pending details", () => {
     let resolveDetails, suggestion, confirmation;
 
-    beforeEach(async () => {
+    async function beginCommit() {
       lumine.config.set("autocomplete.commitCharacters", true);
       provider.getSuggestionDetailsOnSelect = () =>
         new Promise((resolve) => {
@@ -424,7 +448,7 @@ describe("Autocomplete cancellation", () => {
       mock.method(manager, "confirmWithCommitCharacter");
       typeText(editor, "(");
       confirmation = manager.confirmWithCommitCharacter.mock.calls.at(-1).result;
-    });
+    }
 
     const finishDetails = () => {
       resolveDetails({
@@ -443,6 +467,7 @@ describe("Autocomplete cancellation", () => {
     };
 
     it("preserves normal confirmation and its single undo step", async () => {
+      await beginCommit();
       await finishDetails();
 
       assert.equal(editor.getText(), "imported\nabout(");
@@ -451,6 +476,7 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("keeps the typed character without inserting a cancelled completion", async () => {
+      await beginCommit();
       lumine.config.set("autocomplete.enableAutoActivation", false);
       lumine.commands.dispatch(editorView, "autocomplete:cancel");
       // Run captures source immediately after dispatching cancellation.
@@ -462,6 +488,7 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("does not apply old completion edits after more typing while details are pending", async () => {
+      await beginCommit();
       typeText(editor, "b");
       assert.equal(editor.getText(), "a(b");
       await finishDetails();
@@ -470,6 +497,7 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("does not confirm the old suggestion again when its commit character is repeated", async () => {
+      await beginCommit();
       typeText(editor, "(");
       assert.equal(manager.confirmWithCommitCharacter.mock.callCount(), 1);
       assert.equal(requests.length, 2);
@@ -480,7 +508,8 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("keeps the typed character in its original editor after focus changes", async () => {
-      otherEditor = await lumine.workspace.open("");
+      await prepareOtherEditor();
+      await beginCommit();
       lumine.views.getView(otherEditor).focus();
       assert.equal(editor.getText(), "a(");
       await finishDetails();
@@ -490,6 +519,7 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("keeps literal source if the cursor moves while details are pending", async () => {
+      await beginCommit();
       editor.setCursorBufferPosition([0, 0]);
       await finishDetails();
 
@@ -498,6 +528,7 @@ describe("Autocomplete cancellation", () => {
     });
 
     it("does not recreate text deleted while details are pending", async () => {
+      await beginCommit();
       editor.setTextInBufferRange(
         [
           [0, 0],

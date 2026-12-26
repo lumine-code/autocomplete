@@ -1,12 +1,7 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-beforeEach(require("../../spec/spec-helper").prepare);
-let clock;
-beforeEach((t) => {
-  clock = t.mock.timers;
-  clock.enable({ apis: ["Date", "setTimeout", "setInterval"] });
-  t.mock.method(window, "clearTimeout");
-});
+const { prepare, watchActivationTimers } = require("../../spec/spec-helper");
+beforeEach(prepare);
 const { typeText, deleteText } = require("../../spec/editor-input");
 
 describe("Autocomplete Manager history changes", () => {
@@ -58,9 +53,13 @@ describe("Autocomplete Manager history changes", () => {
     mock.method(manager, "findSuggestions");
   });
 
-  afterEach(() => {
-    manager.cancelSuggestions();
-    registration.dispose();
+  afterEach((t) => {
+    try {
+      manager.cancelSuggestions();
+      registration.dispose();
+    } finally {
+      t.mock.timers.reset();
+    }
   });
 
   it("closes the visible list on undo and stays closed on redo, then completes new typing", async () => {
@@ -128,7 +127,8 @@ describe("Autocomplete Manager history changes", () => {
     });
   }
 
-  it("cancels delayed activation on undo and schedules it again for later typing", async () => {
+  it("cancels delayed activation on undo and schedules it again for later typing", async (t) => {
+    const clock = watchActivationTimers(t);
     lumine.config.set("autocomplete.autoActivationDelay", 1000);
     typeText(editor, "a");
     const timer = manager.delayTimeout;

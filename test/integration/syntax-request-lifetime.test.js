@@ -41,7 +41,7 @@ describe("Autocomplete syntax request lifetime", () => {
     manager.cancelSuggestions();
     registration.dispose();
     editor.destroy();
-    release = null;
+    release = undefined;
   });
 
   function suggestions() {
