@@ -8,14 +8,7 @@ describe("Additional completion edit targets", () => {
     const textGrammarPackage = await lumine.packages.activatePackage("language-text");
     await textGrammarPackage.resourceLoadPromise;
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-      mock.method(
-        lumine.shell,
-        method,
-        (
-          (value) => () =>
-            value
-        )(Promise.resolve()),
-      );
+      mock.method(lumine.shell, method, globalThis.mockResult.value(Promise.resolve()));
     const openWindowResult = Promise.resolve();
     mock.method(lumine.application, "openWindow", () => openWindowResult);
     lumine.config.set("autocomplete.enableBuiltinProvider", false);
