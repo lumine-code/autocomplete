@@ -9,7 +9,7 @@ describe("Inline completion provider ownership", () => {
     await pack.resourceLoadPromise;
     lumine.config.set("autocomplete.inlineCompletions", true);
     const Manager = require("../../lib/autocomplete-manager");
-    const InlineCompletionManager = require("../../lib/inline-completion-manager");
+    const { InlineProviders } = require("../../lib/provider-manager");
     editor = lumine.workspace.buildTextEditor({ autoHeight: false });
     editor.setText("abc");
     editor.setCursorBufferPosition([0, 3]);
@@ -26,12 +26,41 @@ describe("Inline completion provider ownership", () => {
       captureCompletionContext: Manager.prototype.captureCompletionContext,
       isCompletionContextCurrent: Manager.prototype.isCompletionContextCurrent,
     };
-    inline = new InlineCompletionManager(manager);
+    inline = new InlineProviders(manager);
   });
 
   afterEach(() => {
     inline.dispose();
     editor.destroy();
+  });
+
+  it("can retire a queued provider before loading the preview and handle the first live request", async (t) => {
+    const load = t.mock.method(require("node:module"), "_load");
+    const requests = () =>
+      load.mock.calls.filter(({ arguments: args }) => args[0] === "./inline-completion-manager")
+        .length;
+    const dispose = t.mock.fn();
+    const retired = t.mock.fn();
+    const edge = inline.register({
+      getInlineCompletions: retired,
+      onDidInvalidateInlineCompletions: () => ({ dispose }),
+    });
+    assert.equal(inline.canRequest(editor), true);
+    assert.equal(inline.canAccept(editor), false);
+    assert.equal(inline.canCycle(editor), false);
+    inline.schedule(editor);
+    edge.dispose();
+    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(inline.timer, null);
+    assert.equal(await inline.request(editor, "invoked"), false);
+    assert.equal(requests(), 0);
+    assert.equal(retired.mock.callCount(), 0);
+    const live = inline.register({ getInlineCompletions: () => [{ text: "def" }] });
+    assert.equal(await inline.request(editor, "invoked"), true);
+    assert.equal(requests(), 1);
+    assert.equal(inline.canAccept(editor), true);
+    live.dispose();
+    assert.equal(inline.hasRequest(editor), false);
   });
 
   it("skips a fallback removed and re-registered while the first provider waits", async () => {

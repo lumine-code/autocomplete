@@ -135,13 +135,13 @@ describe("bounded autocomplete input", () => {
   });
 
   it("checks inline completion eligibility without copying the cursor list", () => {
-    const InlineCompletionManager = require("../../lib/inline-completion-manager");
+    const { InlineProviders } = require("../../lib/provider-manager");
     const editor = lumine.workspace.buildTextEditor();
     editor.setText("two cursors");
     const getGrammarResult = {};
     mock.method(editor, "getGrammar", () => getGrammarResult);
     lumine.config.set("autocomplete.inlineCompletions", true);
-    const manager = new InlineCompletionManager({ watchedEditors: new Set([editor]) });
+    const manager = new InlineProviders({ watchedEditors: new Set([editor]) });
     manager.register({ getInlineCompletions: () => [] });
     const readCursors = mock.method(editor, "getCursors");
     try {
