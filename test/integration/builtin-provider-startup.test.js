@@ -8,10 +8,11 @@ const vm = require("node:vm");
 const { CompositeDisposable, Disposable } = require("lumine");
 
 describe("the built-in completion provider bootstrap", () => {
-  let manager, constructed, suggestions;
+  let manager, constructed, suggestions, preparationLoads;
 
   beforeEach(() => {
     constructed = 0;
+    preparationLoads = 0;
     suggestions = ["word"];
     const isolatedModule = { exports: {} };
     vm.runInNewContext(
@@ -27,6 +28,7 @@ describe("the built-in completion provider bootstrap", () => {
           },
         },
         require: (request) => {
+          if (request === "./background-preparation") preparationLoads++;
           if (request === "lumine") return { CompositeDisposable, Disposable };
           if (request === "./subsequence-provider") {
             return class {
@@ -56,6 +58,7 @@ describe("the built-in completion provider bootstrap", () => {
     assert.equal(manager.isProviderRegistered(manager.defaultProvider), true);
     manager.toggleDefaultProvider(false);
     assert.equal(constructed, 0);
+    assert.equal(preparationLoads, 0);
   });
 
   it("builds the buffer pool once outside the first request and keeps warm requests synchronous", async () => {
@@ -63,6 +66,7 @@ describe("the built-in completion provider bootstrap", () => {
     const pending = manager.defaultProvider.getSuggestions({});
     assert.equal(constructed, 0);
     assert.equal(await pending, suggestions);
+    assert.equal(preparationLoads, 1);
     assert.equal(manager.defaultProvider.getSuggestions({}), suggestions);
     assert.equal(constructed, 1);
   });

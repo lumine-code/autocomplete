@@ -8,6 +8,43 @@ const vm = require("node:vm");
 const { CompositeDisposable, Disposable } = require("lumine");
 
 describe("provider manager startup", () => {
+  it("captures selector text without parsing until the first scope lookup", () => {
+    const isolatedModule = { exports: {} };
+    const parsed = [];
+    vm.runInNewContext(
+      fs.readFileSync(path.join(specDirectory, "../lib/provider-metadata.js"), "utf8"),
+      {
+        module: isolatedModule,
+        AbortController,
+        require(request) {
+          assert.equal(request, "./scope-helpers");
+          return {
+            createSelectors(source) {
+              parsed.push(source);
+              return [source];
+            },
+            selectorsMatchScopeChain: (selectors, scope) => selectors.includes(scope),
+          };
+        },
+      },
+    );
+    const provider = {
+      scopeSelector: ".source.js",
+      disableForScopeSelector: ".comment",
+      enabled: false,
+    };
+    const metadata = new isolatedModule.exports(provider);
+    provider.scopeSelector = ".source.css";
+    provider.disableForScopeSelector = ".string";
+    assert.equal(metadata.matchesScopeChain(".source.js"), false);
+    assert.deepEqual(parsed, []);
+    provider.enabled = true;
+    assert.equal(metadata.matchesScopeChain(".source.js"), true);
+    assert.equal(metadata.matchesScopeChain(".comment"), false);
+    assert.equal(metadata.matchesScopeChain(".source.css"), false);
+    assert.deepEqual(parsed, [".comment", ".source.js"]);
+  });
+
   it("validates metadata synchronously when a provider is registered", () => {
     const isolatedModule = { exports: {} };
     let metadataLoads = 0;
