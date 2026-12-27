@@ -29,7 +29,7 @@ describe("Autocomplete popup layout", () => {
     return { width: rect.width, height: rect.height, left: rect.left, word: word.left };
   };
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     const textGrammarPackage = await lumine.packages.activatePackage("language-text");
     await textGrammarPackage.resourceLoadPromise;
     view = null;
@@ -41,7 +41,15 @@ describe("Autocomplete popup layout", () => {
     lumine.config.set("autocomplete.enableAutoActivation", false);
     lumine.config.set("autocomplete.maxVisibleSuggestions", 10);
     lumine.config.set("autocomplete.suggestionListFollows", "Word");
-    globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
+    // The test host has no intrinsic height. A zero-height workspace clips
+    // the popup, so its offscreen documentation correctly has no active rail.
+    const workspace = lumine.views.getView(lumine.workspace);
+    const previousHeight = workspace.style.height;
+    workspace.style.height = "100vh";
+    t.after(() => {
+      workspace.style.height = previousHeight;
+    });
+    globalThis.attachToDOM(workspace);
     editor = await lumine.workspace.open("");
     editorView = lumine.views.getView(editor);
     editorView.setUpdatedSynchronously(false);
@@ -314,16 +322,28 @@ describe("Autocomplete popup layout", () => {
 
   it("uses shared scrollbars for the mounted list and late documentation until dismissal", async () => {
     const items = suggestions();
-    show(items);
-    await frames(8);
     const tracks = () =>
       view.element.querySelectorAll(".lumine-scrollbar-overlay.is-gutter .vertical.is-scrollable");
+    const waitForTracks = (count) =>
+      globalThis.waitForFrames(
+        () => {
+          const current = tracks();
+          return (
+            current.length === count &&
+            Array.from(current).every((track) => track.getBoundingClientRect().height > 0)
+          );
+        },
+        { description: `${count} visible autocomplete scrollbars` },
+      );
+
+    show(items);
+    await waitForTracks(1);
     assert.equal(view.scroller.closest("lumine-text-editor"), editorView);
     assert.equal(view.scroller.classList.contains("lumine-scrollport-gutter"), true);
     assert.equal(tracks().length, 1);
 
     list.replaceItem(items[0], { ...items[0], description: "Documentation.\n".repeat(80) });
-    await frames();
+    await waitForTracks(2);
     assert.equal(view.descriptionContent.classList.contains("lumine-scrollport-gutter"), true);
     assert.equal(tracks().length, 2);
     for (const track of tracks()) {
@@ -339,7 +359,7 @@ describe("Autocomplete popup layout", () => {
     assert.equal(list.getSelectedItem(), items[0]);
 
     list.setSelectedIndex(1);
-    await frames();
+    await waitForTracks(1);
     assert.equal(tracks().length, 1);
     list.hide();
     await frames();
@@ -347,7 +367,7 @@ describe("Autocomplete popup layout", () => {
     assert.equal(view.scroller.classList.contains("lumine-scrollport"), false);
     assert.equal(view.descriptionContent.classList.contains("lumine-scrollport"), false);
     show(items);
-    await frames(8);
+    await waitForTracks(2);
     assert.equal(tracks().length, 2);
   });
 
