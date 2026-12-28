@@ -54,6 +54,14 @@ autocomplete-suggestion-list {
   --autocomplete-item-side-padding: 0.6em;
 }
 
+/* Only the two arrow layers follow the caret. Keep the suggestion rows and
+   documentation out of style recalculation as the offset changes. */
+@property --autocomplete-caret-offset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 lumine-overlay.autocomplete {
   --autocomplete-arrow-size: 6px;
 }
@@ -74,6 +82,7 @@ lumine-overlay.autocomplete:has(
    edge, and `above` says the popup was flipped over the line. */
 lumine-overlay.autocomplete::before,
 lumine-overlay.autocomplete::after {
+  --autocomplete-caret-offset: inherit;
   content: "";
   position: absolute;
   top: 0;

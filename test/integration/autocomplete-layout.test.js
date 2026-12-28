@@ -192,6 +192,10 @@ describe("Autocomplete popup layout", () => {
     assert.ok(expected > 0);
     assert.equal(editorView.style.getPropertyValue(name), "");
     assert.equal(overlay.style.getPropertyValue(name), `${expected}px`);
+    for (const arrow of ["::before", "::after"]) {
+      assert.equal(getComputedStyle(overlay, arrow).getPropertyValue(name), `${expected}px`);
+    }
+    assert.equal(getComputedStyle(view.ol).getPropertyValue(name), "0px");
     list.showAtBeginningOfPrefix(editor, "");
     await frames();
     assert.equal(overlay.style.getPropertyValue(name), "0px");
