@@ -67,6 +67,25 @@ describe("Autocomplete popup layout", () => {
     await frames(2);
   });
 
+  it("keeps the arrow flush with the anchor line when suggestions flip above it", async () => {
+    editor.setText("other\n".repeat(100) + "k");
+    editor.setCursorBufferPosition([100, 1]);
+    editor.scrollToCursorPosition({ mode: "center" });
+    await frames();
+    show(suggestions(2));
+    await frames();
+    await list.setOverlaySide("above");
+    await frames();
+
+    const wrapper = view.element.closest("lumine-overlay");
+    const line = editorView.querySelector('.line[data-screen-row="100"]');
+    assert.equal(wrapper.dataset.overlayPosition, "above");
+    const anchor = line.getBoundingClientRect().top;
+    const margin = parseFloat(getComputedStyle(view.element).marginBottom);
+    assert.ok(Math.abs(view.element.getBoundingClientRect().bottom + margin - anchor) <= 1);
+    assert.ok(Math.abs(wrapper.getBoundingClientRect().bottom - anchor) <= 1);
+  });
+
   it("windows a large provider result without losing selection, sizing or resolved text", async () => {
     lumine.config.set("autocomplete.maxSuggestions", 1000);
     const items = suggestions(1000);
