@@ -178,6 +178,50 @@ describe("Autocomplete popup layout", () => {
     }
   });
 
+  it("positions the pointer on its own popup without restyling the editor", async () => {
+    const name = "--autocomplete-caret-offset";
+    show(suggestions(3));
+    await frames();
+    const overlay = view.element.closest("lumine-overlay.autocomplete");
+    const component = editorView.getComponent();
+    const anchor = component.pixelPositionForScreenPosition(
+      editor.screenPositionForBufferPosition([0, 0]),
+    );
+    const caret = component.pixelPositionForScreenPosition(editor.getCursorScreenPosition());
+    const expected = Math.round(caret.left - anchor.left);
+    assert.ok(expected > 0);
+    assert.equal(editorView.style.getPropertyValue(name), "");
+    assert.equal(overlay.style.getPropertyValue(name), `${expected}px`);
+    list.showAtBeginningOfPrefix(editor, "");
+    await frames();
+    assert.equal(overlay.style.getPropertyValue(name), "0px");
+    assert.equal(editorView.style.getPropertyValue(name), "");
+    list.hide();
+    assert.equal(overlay.style.getPropertyValue(name), "");
+  });
+
+  it("coalesces repeated caret reads and discards a read from a retired popup", async (t) => {
+    const name = "--autocomplete-caret-offset";
+    show(suggestions(3));
+    await frames();
+    const first = view.element.closest("lumine-overlay.autocomplete");
+    const reads = [];
+    const readDocument = t.mock.method(lumine.views, "readDocument", (read) => reads.push(read));
+    list.updateCaretOffset(editor);
+    list.updateCaretOffset(editor);
+    readDocument.mock.restore();
+    assert.equal(reads.length, 1);
+    list.hide();
+    list.showAtCursorPosition(editor);
+    await frames();
+    const next = view.element.closest("lumine-overlay.autocomplete");
+    assert.ok(next?.isConnected);
+    reads[0]();
+    assert.equal(first.style.getPropertyValue(name), "");
+    assert.equal(next.style.getPropertyValue(name), "");
+    assert.equal(editorView.style.getPropertyValue(name), "");
+  });
+
   it("keeps a selection made before the popup's first measurement", async () => {
     const reads = [];
     const readDocument = mock.method(lumine.views, "readDocument", (callback) =>
