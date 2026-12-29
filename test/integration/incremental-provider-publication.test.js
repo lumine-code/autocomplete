@@ -105,6 +105,7 @@ describe("Incremental completion provider publication", () => {
     });
     const pending = request();
     await visible("alpha");
+    const initial = manager.suggestionList.items[0];
     const { publishSuggestions } = source.getSuggestions.mock.calls.at(-1).arguments[0];
     publishSuggestions([atlas]);
     await visible("atlas");
@@ -114,10 +115,51 @@ describe("Incremental completion provider publication", () => {
     );
     slow.resolve([alpha, atlas]);
     await pending;
+    assert.ok(manager.suggestionList.items[0] === initial, "reused source keeps its identity");
     assert.deepEqual(
       manager.suggestionList.items.map(({ text }) => text),
       ["alpha", "atlas"],
     );
+  });
+
+  it("keeps source identity, order and fresh labels across repeated final responses", async () => {
+    lumine.config.set("autocomplete.maxSuggestions", 2);
+    const first = Object.freeze({ id: 0, text: "archive", sortText: "2" });
+    const second = Object.freeze({ id: "0", text: "align", sortText: "1" });
+    const reused = { text: "atlas", sortText: "3" };
+    const another = { ...reused };
+    const results = Object.freeze([
+      first,
+      second,
+      { id: 0, text: "attempt", sortText: "0" },
+      reused,
+      reused,
+      another,
+    ]);
+    const details = mock.fn(() => null);
+    provider(() => results, { filterSuggestions: true, getSuggestionDetailsOnSelect: details });
+    await request();
+    const list = manager.suggestionList;
+    const texts = () => list.items.map((item) => item.text);
+    assert.deepEqual(texts(), ["align", "archive", "atlas", "atlas"]);
+    assert.equal(list.displayedItems.length, 2);
+    assert.ok(details.mock.calls[0].arguments[0] === second);
+    const snapshot = list.items[2];
+    assert.ok(Object.isFrozen(snapshot) && snapshot !== reused);
+    lumine.config.set("autocomplete.maxSuggestions", 4);
+    list.setSelectedIndex(2);
+    assert.ok(details.mock.calls.at(-1).arguments[0] === reused);
+    assert.equal(
+      list.suggestionListElement.selectedLi.querySelector(".character-match").textContent,
+      "a",
+    );
+    reused.text = "alarm";
+    assert.equal(snapshot.text, "atlas");
+    await request();
+    assert.deepEqual(texts(), ["align", "archive", "alarm", "atlas"]);
+    list.setSelectedIndex(3);
+    assert.ok(details.mock.calls.at(-1).arguments[0] === another);
+    assert.equal("replacementPrefix" in reused, false);
   });
 
   it("updates a frozen standalone edit and keeps its selection by provider id", async () => {
@@ -388,6 +430,7 @@ describe("Incremental completion provider publication", () => {
     const pending = request();
     await visible("alpha");
     const initial = manager.suggestionList.items[0];
+    const initialId = manager.suggestionList.suggestionListElement.selectedLi.id;
     const resolved = {
       ...initial,
       description: "Resolved documentation",
@@ -409,6 +452,7 @@ describe("Incremental completion provider publication", () => {
     slow.resolve([{ text: "atlas" }]);
     await pending;
     assert.equal(view.getSelectedItem(), normalized);
+    assert.equal(view.selectedLi.id, initialId);
     assert.equal(view.getSelectedItem().additionalTextEdits[0].newText, "import value\n");
     assert.equal(fast.getSuggestionDetailsOnSelect.mock.callCount(), callsBefore);
   });

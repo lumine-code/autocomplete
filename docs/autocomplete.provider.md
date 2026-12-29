@@ -396,15 +396,9 @@ type ServiceProvider = {
      * Replaces this provider's current results during a pending request.
      * Pass the whole list published so far. Leave the returned promise
      * pending while additional results are expected. A final array replaces
-     * the last update; returning null retains it.
+     * the last update. Returning null or undefined keeps it.
      */
     publishSuggestions(suggestions: Suggestion[]): void;
-    /**
-     * Optionally publish a cumulative suggestion list while the final result
-     * is pending. Each list replaces this provider's previous interim list.
-     * Return the complete list when finished.
-     */
-    publishSuggestions?(suggestions: Suggestion[]): void;
     /**
      * Whether the user activated this menu manually or had it appear
      * automatically while typing.

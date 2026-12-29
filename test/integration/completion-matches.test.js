@@ -89,6 +89,25 @@ describe("Completion match ownership", () => {
     assert.equal(matches.characterMatches(item, "hello", "hlo"), prepared.matchIndices);
   });
 
+  it("keeps request metadata private to its own plain frozen copy", () => {
+    const { normalizeItem, getCompletionItemContext } = require("../../lib/completion-item");
+    const symbol = Symbol("source");
+    const source = Object.freeze({ text: "alpha", [symbol]: "label" });
+    const provider = Object.freeze({});
+    const item = normalizeItem(source, { prefix: "a", provider });
+    const other = normalizeItem(source, { prefix: "al", provider });
+    assert.ok(Object.isFrozen(item) && item !== source);
+    assert.ok(Object.getPrototypeOf(item) === Object.prototype);
+    assert.deepEqual(Reflect.ownKeys(item), ["text", "replacementPrefix", "provider", symbol]);
+    assert.deepEqual(item, { text: "alpha", [symbol]: "label", replacementPrefix: "a", provider });
+    assert.ok(getCompletionItemContext(item).source === source);
+    assert.ok(getCompletionItemContext(other).source === source);
+    assert.equal(getCompletionItemContext(item).prefix, "a");
+    assert.equal(getCompletionItemContext(other).prefix, "al");
+    assert.equal(getCompletionItemContext(source), undefined);
+    assert.equal(getCompletionItemContext({ ...item }), undefined);
+  });
+
   it("invalidates reused suggestions when prefix, filterText or display text changes", () => {
     const item = { text: "hello" };
     assert.deepEqual(matches.characterMatches(item, "hello", "hlo"), [0, 3, 4]);
@@ -119,6 +138,27 @@ describe("Completion match ownership", () => {
     assert.notEqual(matches.matchSuggestion(item, "he"), null);
     item.text = "horizon";
     assert.notEqual(matches.matchSuggestion(item, "hzo"), null);
+  });
+
+  it("keeps all ranked candidates when only the leading labels retain highlight data", () => {
+    const { normalizeItem, getCompletionItemContext } = require("../../lib/completion-item");
+    const runtime = require("../../lib/completion-runtime");
+    const source = ["alpine", "alpha", "algebra", "almanac"].map((text, index) =>
+      Object.freeze({ text, sortText: String(4 - index) }),
+    );
+    const items = source.map((value) => normalizeItem(value, { prefix: "al" }));
+    const ranked = runtime.filterSuggestions(items, { prefix: "al" }, 2);
+    assert.deepEqual(
+      ranked.map((r) => r.text),
+      ["almanac", "algebra", "alpha", "alpine"],
+    );
+    assert.ok(getCompletionItemContext(ranked[0]).match);
+    assert.equal(getCompletionItemContext(ranked[3]).match, undefined);
+    assert.deepEqual(matches.characterMatches(ranked[3], "alpine", "al"), [0, 1]);
+    assert.ok(getCompletionItemContext(ranked[3]).source === source[0]);
+    const wide = runtime.filterSuggestions(items, { prefix: "al" }, 4);
+    assert.ok(wide.every((item, index) => item === ranked[index]));
+    assert.ok(getCompletionItemContext(wide[3]).match);
   });
 
   it("bounds prepared query ownership and shares matches across fresh suggestion objects", () => {
