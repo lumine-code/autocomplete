@@ -59,6 +59,40 @@ describe("Dynamically enabled autocomplete providers", () => {
     );
   });
 
+  it("releases the previous popup when the last eligible provider is disabled", async () => {
+    lumine.config.set("autocomplete.enableBuiltinProvider", false);
+    provider.enabled = true;
+    await requestSuggestions();
+    assert.equal(manager.suggestionList.isActive(), true);
+
+    provider.enabled = false;
+    typeText(editor, "b");
+    await manager.currentSuggestionsPromise;
+    assert.equal(provider.getSuggestions.mock.callCount(), 1);
+    assert.equal(manager.suggestionList.isActive(), false);
+    assert.equal(manager.suggestionList.items, null);
+    assert.equal(editor.getElement().classList.contains("autocomplete-active"), false);
+  });
+
+  it("retires the popup and pending refresh when the file becomes blacklisted", async () => {
+    editor.getBuffer().setPath("example.txt");
+    provider.enabled = true;
+    await requestSuggestions();
+    assert.equal(manager.suggestionList.isActive(), true);
+    const pending = Promise.withResolvers();
+    provider.getSuggestions.mock.mockImplementation(() => pending.promise);
+    const refresh = requestSuggestions();
+    const { signal } = provider.getSuggestions.mock.calls.at(-1).arguments[0];
+    assert.equal(signal.aborted, false);
+
+    lumine.config.set("autocomplete.fileBlacklist", ["*.txt"]);
+    pending.resolve([{ text: "abandoned" }]);
+    await refresh;
+    assert.equal(signal.aborted, true);
+    assert.equal(manager.suggestionList.isActive(), false);
+    assert.equal(manager.suggestionList.items, null);
+  });
+
   it("re-reads an enabled getter and resumes without another registration", async () => {
     let enabled = false;
     Object.defineProperty(provider, "enabled", { get: () => enabled });

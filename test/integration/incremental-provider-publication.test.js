@@ -287,6 +287,30 @@ describe("Incremental completion provider publication", () => {
     assert.equal(manager.displaySuggestions.mock.callCount(), 1);
   });
 
+  it("ranks only the last cumulative update of a synchronous burst", async (t) => {
+    const slow = deferred();
+    const rank = t.mock.method(manager, "filterSuggestions");
+    const items = Array.from({ length: 400 }, (_, i) => ({ text: `alpha${i}` }));
+    provider(
+      ({ publishSuggestions }) => {
+        for (let count = 20; count <= items.length; count += 20)
+          publishSuggestions(items.slice(0, count));
+        publishSuggestions(null);
+        return slow.promise;
+      },
+      { filterSuggestions: true },
+    );
+
+    const pending = request();
+    await visible("alpha399");
+    assert.equal(rank.mock.callCount(), 1);
+    assert.equal(manager.suggestionList.items.length, 400);
+    slow.resolve([{ text: "atlas" }]);
+    await pending;
+    assert.equal(rank.mock.callCount(), 2);
+    assert.equal(manager.suggestionList.getSelectedItem().text, "atlas");
+  });
+
   it("does not rebuild an unchanged partial list when the last provider has no suggestions", async () => {
     const slow = deferred();
     provider(() => slow.promise);
@@ -297,6 +321,79 @@ describe("Incremental completion provider publication", () => {
     slow.resolve([]);
     await pending;
     assert.equal(manager.displaySuggestions.mock.callCount(), 1);
+  });
+
+  it("keeps the previous snapshot when the end of a burst has a malformed edit", async (t) => {
+    const report = t.mock.method(console, "error", () => {});
+    const slow = deferred();
+    provider(({ publishSuggestions }) => {
+      publishSuggestions([{ text: "alpha" }]);
+      publishSuggestions([{ textEdit: { newText: 7 } }]);
+      return slow.promise;
+    });
+    await request();
+    assert.equal(manager.suggestionList.getSelectedItem().text, "alpha");
+    assert.ok(
+      report.mock.calls.some(
+        ({ arguments: [, error] }) => error?.message === "Completion edits require text",
+      ),
+    );
+  });
+
+  it("keeps the scroll position after details resolve and a late provider returns nothing", async (t) => {
+    const workspace = lumine.views.getView(lumine.workspace);
+    const previousHeight = workspace.style.height;
+    workspace.style.height = "100vh";
+    t.after(() => {
+      workspace.style.height = previousHeight;
+    });
+    const slow = deferred();
+    const detail = deferred();
+    provider(() => slow.promise);
+    provider(() => Array.from({ length: 50 }, (_, index) => ({ text: `alpha${index}` })), {
+      getSuggestionDetailsOnSelect: () => detail.promise,
+    });
+    mock.method(manager, "displaySuggestions");
+    const pending = request();
+    await visible("alpha0");
+    const list = manager.suggestionList;
+    const first = list.getSelectedItem();
+    detail.resolve({ description: "Resolved" });
+    await manager.pendingDetails.get(first);
+    const { scroller } = list.suggestionListElement;
+    await conditionPromise(
+      () => scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight,
+    );
+    scroller.scrollTop = 100;
+    const top = scroller.scrollTop;
+    assert.ok(top > 0);
+
+    slow.resolve([]);
+    await pending;
+    assert.equal(manager.displaySuggestions.mock.callCount(), 1);
+    assert.equal(list.getSelectedItem().description, "Resolved");
+    assert.equal(scroller.scrollTop, top);
+  });
+
+  it("cancels the previous detail request when selecting a row without a resolver", async () => {
+    const detail = deferred();
+    const resolve = mock.fn(() => detail.promise);
+    provider(() => [{ text: "alpha" }], {
+      suggestionPriority: 20,
+      getSuggestionDetailsOnSelect: resolve,
+    });
+    provider(() => [{ text: "atlas" }]);
+    await request();
+    const list = manager.suggestionList;
+    const first = list.getSelectedItem();
+    const { signal } = resolve.mock.calls[0].arguments[1];
+    assert.equal(signal.aborted, false);
+    list.setSelectedIndex(1);
+    detail.resolve({ rightLabel: "Late label" });
+    await manager.pendingDetails.get(first);
+    assert.equal(signal.aborted, true);
+    assert.equal(list.items[0].rightLabel, undefined);
+    assert.equal(list.getSelectedItem().text, "atlas");
   });
 
   it("waits for all providers before manually auto-confirming a single result", async () => {
