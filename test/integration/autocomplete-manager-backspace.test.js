@@ -87,14 +87,85 @@ describe("Autocomplete Manager deleting a prefix", () => {
     assert.equal(requests.length, 1);
   });
 
-  it("updates suggestions when the remaining prefix still meets the minimum", async () => {
+  it("reads a qualifying word only once for the refreshed suggestions", async (t) => {
     typeText(editor, "k");
     await type("e");
+    const prefix = t.mock.method(manager, "getPrefix");
     deleteText(editor);
     await latestCompletion();
 
     assert.equal(requests[requests.length - 1].prefix, "k");
+    assert.equal(prefix.mock.callCount(), 1);
     assert.equal(manager.suggestionList.isActive(), true);
+  });
+
+  it("checks custom word characters and the prefix limit before refreshing", async () => {
+    lumine.config.set("autocomplete.extraWordCharacters", "@");
+    lumine.config.set("autocomplete.minimumWordLength", 2);
+    typeText(editor, "Ł@");
+    await type("x");
+    deleteText(editor);
+    await latestCompletion();
+    assert.equal(requests.at(-1).prefix, "Ł@");
+    deleteText(editor);
+    expectClosed();
+    typeText(editor, "a".repeat(4097));
+    await type("b");
+    const count = requests.length;
+    deleteText(editor);
+    assert.equal(requests.length, count);
+    expectClosed();
+  });
+
+  it("does not read prefixes or clear the hidden view again on repeated Backspace", async (t) => {
+    typeText(editor, "keywor");
+    await type("d");
+    const list = manager.suggestionList;
+    const view = list.suggestionListElement;
+    assert.ok(list.isActive());
+    manager.cancelSuggestions();
+    const prefix = t.mock.method(manager, "getPrefix");
+    const clear = t.mock.method(view, "clearDescription");
+    const count = requests.length;
+    for (let i = 0; i < 3; i++) deleteText(editor);
+    assert.equal(editor.getText(), "keyw");
+    assert.equal(requests.length, count);
+    assert.equal(prefix.mock.callCount(), 0);
+    assert.equal(clear.mock.callCount(), 0);
+    expectClosed();
+
+    lumine.config.set("autocomplete.backspaceTriggersAutocomplete", true);
+    deleteText(editor);
+    await latestCompletion();
+    assert.equal(requests.at(-1).prefix, "key");
+    assert.ok(list.isActive());
+    lumine.config.set("autocomplete.enableAutoActivation", false);
+    deleteText(editor);
+    await latestCompletion();
+    assert.equal(requests.at(-1).prefix, "ke");
+    manager.cancelSuggestions();
+    deleteText(editor);
+    assert.equal(requests.length, count + 2);
+    expectClosed();
+  });
+
+  it("retires an outstanding request on a closed-list deletion without probing the prefix", async (t) => {
+    const gate = Promise.withResolvers();
+    let signal;
+    provider.getSuggestions = (options) => {
+      signal = options.signal;
+      return gate.promise;
+    };
+    typeText(editor, "key");
+    const pending = type("w");
+    const prefix = t.mock.method(manager, "getPrefix");
+    deleteText(editor);
+    assert.equal(signal.aborted, true);
+    gate.resolve([{ text: "keyword" }]);
+    await pending;
+    assert.equal(prefix.mock.callCount(), 0);
+    assert.equal(manager.currentSuggestionsPromise, null);
+    expectClosed();
   });
 
   it("closes when the whole selected prefix is deleted", async () => {
@@ -104,6 +175,54 @@ describe("Autocomplete Manager deleting a prefix", () => {
     deleteText(editor, "delete");
 
     assert.equal(editor.getText(), "");
+    expectClosed();
+  });
+
+  it("keeps the mounted rows and reuses recent matches while reversing typing", async (t) => {
+    provider.getSuggestions = () =>
+      Array.from({ length: 30 }, (_, index) => ({ text: "keyword" + index, type: "variable" }));
+    await type("k");
+    const list = manager.suggestionList;
+    const view = list.suggestionListElement;
+    await globalThis.waitForFrames(
+      () =>
+        view.element.isConnected &&
+        view.measuredColumns &&
+        !view.element.hasAttribute("data-render-pending"),
+    );
+    const overlay = view.element.closest("lumine-overlay");
+    const first = view.selectedLi;
+    const icon = first.querySelector(".icon");
+    const input = editorView.getInputElement();
+    const query = t.mock.method(lumine.tools.completionMatcher, "createQuery");
+    const mutations = [];
+    const observe = new MutationObserver((records) => mutations.push(...records));
+    const attrs = ["aria-posinset", "aria-setsize", "aria-selected"];
+    observe.observe(view.ol, { subtree: true, attributeFilter: attrs });
+    t.after(() => observe.disconnect());
+    const check = (prefix) => {
+      mutations.push(...observe.takeRecords());
+      assert.ok(view.selectedLi === first && first.isConnected, "keep the highlighted row");
+      assert.ok(first.querySelector(".icon") === icon, "keep the original icon");
+      assert.ok(view.element.closest("lumine-overlay") === overlay, "keep the same popup");
+      assert.equal(first.querySelector(".character-match").textContent, prefix);
+      assert.equal(input.getAttribute("aria-activedescendant"), first.id);
+      assert.equal(list.getSelectedItem().replacementPrefix, prefix);
+    };
+    await type("e");
+    check("ke");
+    await type("y");
+    check("key");
+    deleteText(editor);
+    await latestCompletion();
+    check("ke");
+    await type("y");
+    check("key");
+    assert.equal(query.mock.calls.filter(({ arguments: [prefix] }) => prefix === "ke").length, 1);
+    assert.equal(query.mock.calls.filter(({ arguments: [prefix] }) => prefix === "key").length, 1);
+    assert.equal(mutations.length, 0);
+    await manager.confirm(list.getSelectedItem());
+    assert.equal(editor.getText(), "keyword0");
     expectClosed();
   });
 
