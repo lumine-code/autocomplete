@@ -99,6 +99,63 @@ describe("SubsequenceProvider", () => {
     assert.deepEqual(await pending, []);
   });
 
+  it("skips empty remote scans only for refinements of the same search window", async () => {
+    const source = lumine.workspace.buildTextEditor();
+    source.setGrammar(editor.getGrammar());
+    source.setText("qzabCandidate" + "\n".repeat(12) + "other");
+    source.moveToBottom();
+    const registration = lumine.textEditors.add(source, { role: "fragment" });
+    const buffer = source.getBuffer();
+    const scan = mock.method(buffer, "findWordCandidates");
+    provider.maxSearchRowDelta = 2;
+    const find = (prefix, extra = "") =>
+      provider.bufferToSubsequenceMatches(prefix, extra, editor, buffer);
+    try {
+      assert.deepEqual(await find("qz"), []);
+      assert.deepEqual(await find("qza"), []);
+      assert.deepEqual(await find("qzab"), []);
+      assert.equal(scan.mock.callCount(), 1);
+      assert.deepEqual(await find("q"), []);
+      assert.deepEqual(await find("qz", "_"), []);
+      assert.equal(scan.mock.callCount(), 3);
+
+      source.moveToTop();
+      assert.equal((await find("qza", "_"))[0].word, "qzabCandidate");
+      assert.deepEqual(await find("xyz"), []);
+      source.setText("xyzabc" + "\n".repeat(12) + "other");
+      source.moveToTop();
+      assert.equal((await find("xyza"))[0].word, "xyzabc");
+    } finally {
+      registration.dispose();
+      source.destroy();
+    }
+  });
+
+  it("does not treat an aborted remote search as a completed miss", async () => {
+    const source = lumine.workspace.buildTextEditor();
+    source.setGrammar(editor.getGrammar());
+    source.setText("qzabCandidate");
+    const registration = lumine.textEditors.add(source, { role: "fragment" });
+    const buffer = source.getBuffer();
+    const controller = new AbortController();
+    try {
+      const request = provider.bufferToSubsequenceMatches(
+        "qz",
+        "",
+        editor,
+        buffer,
+        controller.signal,
+      );
+      controller.abort();
+      assert.deepEqual(await request, []);
+      const matches = await provider.bufferToSubsequenceMatches("qza", "", editor, buffer);
+      assert.equal(matches[0].word, "qzabCandidate");
+    } finally {
+      registration.dispose();
+      source.destroy();
+    }
+  });
+
   it("runs a completion ", async () => {
     const suggestions = await suggestionsForPrefix(provider, editor, "quick");
     assert.ok(suggestions.includes("quicksort"));
@@ -156,32 +213,37 @@ describe("SubsequenceProvider", () => {
     }
   });
 
-  it("does not resurrect a completed source while waiting for a different buffer", async () => {
-    const source = lumine.workspace.buildTextEditor();
-    source.setGrammar(editor.getGrammar());
-    const buffer = source.getBuffer();
-    const slow = Promise.withResolvers();
-    const scanned = Promise.withResolvers();
-    let lease = lumine.textEditors.add(source, { role: "fragment" });
-    mock.method(provider, "bufferToSubsequenceMatches", (_prefix, _extra, _editor, target) => {
-      if (target !== buffer) return slow.promise;
-      scanned.resolve();
-      return Promise.resolve([{ word: "quickRetiredSource", score: 1 }]);
+  for (const change of ["reopened", "edited", "switched to None"]) {
+    it(`drops completed words from a source ${change} while waiting for a different buffer`, async () => {
+      const source = lumine.workspace.buildTextEditor();
+      source.setGrammar(editor.getGrammar());
+      const buffer = source.getBuffer();
+      const slow = Promise.withResolvers();
+      const scanned = Promise.withResolvers();
+      let lease = lumine.textEditors.add(source, { role: "fragment" });
+      mock.method(provider, "bufferToSubsequenceMatches", (_prefix, _extra, _editor, target) => {
+        if (target !== buffer) return slow.promise;
+        scanned.resolve();
+        return Promise.resolve([{ word: "quickRetiredSource", score: 1 }]);
+      });
+      lumine.config.set("autocomplete.includeCompletionsFromAllBuffers", true);
+      try {
+        const suggestions = suggestionsForPrefix(provider, editor, "quick");
+        await scanned.promise;
+        if (change === "reopened") {
+          lease.dispose();
+          lease = lumine.textEditors.add(source, { role: "fragment" });
+        } else if (change === "edited") source.setText("new text");
+        else source.setGrammar(lumine.grammars.nullGrammar);
+        slow.resolve([]);
+        assert.ok(!(await suggestions).includes("quickRetiredSource"));
+      } finally {
+        slow.resolve([]);
+        lease.dispose();
+        source.destroy();
+      }
     });
-    lumine.config.set("autocomplete.includeCompletionsFromAllBuffers", true);
-    try {
-      const suggestions = suggestionsForPrefix(provider, editor, "quick");
-      await scanned.promise;
-      lease.dispose();
-      lease = lumine.textEditors.add(source, { role: "fragment" });
-      slow.resolve([]);
-      assert.ok(!(await suggestions).includes("quickRetiredSource"));
-    } finally {
-      slow.resolve([]);
-      lease.dispose();
-      source.destroy();
-    }
-  });
+  }
 
   it("uses absolute source coordinates when the search window starts far from row zero", async () => {
     const lines = Array(8000).fill("");
