@@ -690,6 +690,136 @@ describe("Autocomplete popup layout", () => {
     }
   });
 
+  it("renders equations only in the selected documentation and keeps links and code renderers", async (t) => {
+    const items = suggestions(3);
+    items[0].description = "Literal $y$";
+    items[1].descriptionMarkdown = [
+      "[Docs](https://example.com/doc) $x^2$ and `$literal$`.",
+      "",
+      "~~~math",
+      "\\frac{a}{b}",
+      "~~~",
+      "",
+      "~~~python",
+      "signature()",
+      "~~~",
+      "<script>throw 1</script>",
+    ].join("\n");
+    items[1].descriptionMoreURL = "https://example.com/more";
+    items[1].descriptionCodeBlockRenderer = t.mock.fn(({ text }) => {
+      const pre = document.createElement("pre");
+      pre.textContent = text;
+      return pre;
+    });
+    items[2].descriptionMarkdown = "$never$";
+    const batch = t.mock.method(lumine.tools.math, "renderBatch");
+    show(items);
+    // Measure the fitted popup. The editor publishes its clamped anchor
+    // separately from the table's column widths and negative left margin.
+    await globalThis.waitForFrames(
+      () => {
+        const overlay = view.element.closest("lumine-overlay");
+        return (
+          overlay?.dataset.overlayPosition &&
+          !view.element.hasAttribute("data-render-pending") &&
+          getComputedStyle(view.element).visibility === "visible" &&
+          view.ol.style.tableLayout === "fixed" &&
+          view.ol.querySelector(".word-container")?.offsetWidth > 0 &&
+          view.element.style.marginLeft &&
+          overlay.style.getPropertyValue("--overlay-margin-left") ===
+            view.element.style.marginLeft &&
+          view.element.getBoundingClientRect().left >= -1
+        );
+      },
+      { description: "measured completion columns and applied overlay margin" },
+    );
+    const before = geometry();
+    assert.equal(view.descriptionContent.textContent, "Literal $y$");
+    assert.equal(batch.mock.callCount(), 0);
+
+    const content = view.descriptionContent;
+    const samples = [];
+    const observer = new MutationObserver(() => {
+      if (!content.querySelector(".lumine-math-display svg path")) return;
+      observer.disconnect();
+      samples.push(geometry());
+    });
+    observer.observe(content, { childList: true });
+    try {
+      list.setSelectedIndex(1);
+      await globalThis.waitForFrames(() => samples.length, {
+        description: "the selected description to finish typesetting",
+      });
+      samples.push(geometry());
+      await frames(1);
+      samples.push(geometry());
+    } finally {
+      observer.disconnect();
+    }
+    assert.ok(content.querySelector(".lumine-math-inline svg path"));
+    assert.equal(content.querySelector("script, [data-mjx-error]"), null);
+    assert.equal(content.querySelector("code").textContent, "$literal$");
+    assert.equal(content.querySelector("a").href, "https://example.com/doc");
+    assert.equal(view.descriptionMoreLink.href, "https://example.com/more");
+    assert.equal(content.querySelector("pre").textContent, "signature()");
+    assert.equal(items[1].descriptionCodeBlockRenderer.mock.callCount(), 1);
+    assert.equal(batch.mock.callCount(), 1);
+    assert.deepEqual(
+      batch.mock.calls[0].arguments[0].map(({ tex }) => tex),
+      ["x^2", "\\frac{a}{b}"],
+    );
+    const details = JSON.stringify({ before, samples });
+    for (const sample of samples) {
+      assert.ok(Math.abs(sample.left - before.left) <= 1, details);
+      assert.ok(Math.abs(sample.word - before.word) <= 1, details);
+      assert.ok(Math.abs(sample.width - before.width) <= 1, details);
+    }
+  });
+
+  it("withdraws pending equations on selection, detail replacement and hiding, then resumes on remount", async (t) => {
+    const pending = [];
+    t.mock.method(lumine.tools.markdown, "renderAsync", (source, { signal }) => {
+      const { promise, resolve } = Promise.withResolvers();
+      pending.push({ source, signal, resolve });
+      return promise;
+    });
+    const items = suggestions(3);
+    items[0].descriptionMarkdown = "$a$";
+    items[1].descriptionMarkdown = "$b$";
+    items[2].provider = { getSuggestionDetailsOnSelect() {} };
+    view = list.suggestionListElement;
+    list.changeItems(items);
+    await frames(2);
+    assert.equal(pending.length, 0);
+    list.show(editor, { prefix: "k" });
+    await globalThis.waitForFrames(() => pending.length === 1);
+    assert.equal(pending[0].source, "$a$");
+    list.setSelectedIndex(2);
+    assert.equal(pending[0].signal.aborted, true);
+    assert.equal(view.descriptionContainer.inert, true);
+    list.setSelectedIndex(1);
+    await globalThis.waitForFrames(() => pending.length === 2);
+    assert.equal(pending[1].source, "$b$");
+    const newer = { ...items[1], descriptionMarkdown: "$c$" };
+    list.replaceItem(items[1], newer);
+    assert.equal(pending[1].signal.aborted, true);
+    await globalThis.waitForFrames(() => pending.length === 3);
+    list.replaceItem(newer, { ...newer });
+    await frames(2);
+    assert.equal(pending.length, 3);
+    assert.equal(pending[2].signal.aborted, false);
+    list.hide();
+    assert.equal(pending[2].signal.aborted, true);
+    list.show(editor, { prefix: "k" });
+    await globalThis.waitForFrames(() => pending.length === 4);
+    assert.equal(pending[3].source, "$c$");
+    pending[3].resolve("<b>current</b>");
+    await globalThis.waitForFrames(() => view.descriptionContent.querySelector("b"));
+    for (const previous of pending.slice(0, 3)) previous.resolve("<b>stale</b>");
+    await frames(2);
+    assert.equal(view.descriptionContent.textContent, "current");
+  });
+
   it("uses the editor font throughout a provider-rendered documentation code block", async () => {
     const items = suggestions(1);
     items[0].descriptionMarkdown = "```python\ndef section(...) -> Section\n```";

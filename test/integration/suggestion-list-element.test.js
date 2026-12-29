@@ -432,6 +432,44 @@ describe("Suggestion List Element", () => {
       assert.equal(content.classList.contains("markdown-description"), true);
     });
 
+    it("discards a queued formula write before creating stale code editors", async (t) => {
+      const writes = [];
+      const build = t.mock.method(lumine.workspace, "buildTextEditor");
+      const { promise, resolve } = Promise.withResolvers();
+      const renderer = t.mock.method(lumine.tools.markdown, "renderAsync", () => promise);
+      suggestionListElement.updateDescription({ descriptionMarkdown: "$x$" });
+      await globalThis.flushMicrotasks();
+      lumine.views.updateDocument.mock.mockImplementation((write) => writes.push(write));
+      resolve("<pre><code>stale</code></pre>");
+      await globalThis.flushMicrotasks();
+      assert.ok(writes.length > 0);
+      suggestionListElement.updateDescription({ description: "New entry" });
+      assert.equal(renderer.mock.calls[0].arguments[1].signal.aborted, true);
+      lumine.views.updateDocument.mock.mockImplementation((write) => write());
+      for (const write of writes) write();
+      assert.equal(content.textContent, "New entry");
+      assert.equal(build.mock.callCount(), 0);
+    });
+
+    it("shows failed math as literal source and retires a retry on disposal", async (t) => {
+      const { promise, resolve } = Promise.withResolvers();
+      const renderer = t.mock.method(lumine.tools.markdown, "renderAsync", async (source) => {
+        if (source.includes("first")) throw new Error("failed");
+        return promise;
+      });
+      const markdown = "<b>first</b> $x$";
+      suggestionListElement.updateDescription({ descriptionMarkdown: markdown });
+      await globalThis.flushMicrotasks();
+      assert.equal(content.textContent, markdown);
+      assert.equal(content.childElementCount, 0);
+      suggestionListElement.updateDescription({ descriptionMarkdown: "$y$" });
+      suggestionListElement.dispose();
+      assert.equal(renderer.mock.calls[1].arguments[1].signal.aborted, true);
+      resolve("<b>stale</b>");
+      await globalThis.flushMicrotasks();
+      assert.equal(content.textContent, "");
+    });
+
     it("does not eat a leading rule as front matter", () => {
       suggestionListElement.updateDescription({
         descriptionMarkdown: "---\nkey: value\n---\n\nBody",

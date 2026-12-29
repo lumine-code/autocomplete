@@ -254,7 +254,8 @@ type Suggestion = {
   /**
    * The same summary written in Markdown. Takes precedence over
    * `description` when both are present: it is rendered and sanitized, and
-   * fenced code blocks are syntax highlighted.
+   * formulas in `$...$`, `$$...$$` and fenced `math` blocks render as SVG
+   * for the visible selection. Other fences use syntax highlighting.
    */
   descriptionMarkdown?: string;
 

@@ -48,6 +48,8 @@ A provider may nominate characters that accept an entry, such as `(` after a fun
 
 Providers can attach markdown documentation, a signature, a source module, deprecation state, and extra edits such as a required import. These appear with the selected entry when available.
 
+The selected entry's Markdown documentation can include inline equations such as `$x^2$`, display equations between `$$` delimiters and fenced `math` blocks. Lumine renders them locally with MathJax. Plain descriptions and code examples keep their literal text.
+
 The documentation below the list shows the selected entry's full signature as soon as its language server returns it. This includes type information for entries without a documentation comment.
 
 When you select another entry, the previous documentation stays visible for up to 50 ms while its replacement loads. A ready description replaces it immediately, without briefly closing the panel.
