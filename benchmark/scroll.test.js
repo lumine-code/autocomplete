@@ -46,17 +46,38 @@ it("reports deferred suggestion batches during a wheel burst", { timeout: 30000 
         intervals.push(now - previous);
         previous = now;
       }
-      await conditionPromise(() => !view.extraItems);
+      await conditionPromise(() => !view.extraItems && !view.wheelScroll.active);
+      await frame();
+      const { scrollTop, clientHeight } = view.scroller;
+      const { itemHeight } = view.uiProps;
+      const first = Math.floor(scrollTop / itemHeight);
+      const end = Math.min(count, Math.ceil((scrollTop + clientHeight) / itemHeight));
+      const top = view.scroller.getBoundingClientRect().top + view.scroller.clientTop;
+      assert.equal(list.displayedItems.length, count);
+      assert.ok(scrollTop > 0 && end > first);
+      for (let index = first; index < end; index++) {
+        const row = view.rowAt(index);
+        assert.ok(row?.isConnected, `missing visible suggestion ${index}`);
+        assert.equal(row.dataset.index, String(index));
+        const offset = row.getBoundingClientRect().top - top;
+        assert.ok(Math.abs(offset - (index * itemHeight - scrollTop)) <= 1);
+      }
       const mounted = view.ol.querySelectorAll('[role="option"]').length;
-      if (count > 200) assert.ok(mounted > 0 && mounted < 50);
-      else assert.equal(mounted, count);
-      assert.ok(view.scroller.scrollTop > 0);
+      if (count > 200) {
+        // Synthetic events use the JS wheel path. Its active window keeps two
+        // screens on either side, plus a partial row and the pinned selection.
+        const screen = Math.ceil(clientHeight / itemHeight);
+        assert.ok(mounted <= 5 * screen + 2, `mounted ${mounted} rows for a ${screen}-row port`);
+        assert.ok(view.rowAt(0)?.isConnected);
+        assert.equal(view.rowAt(0).getAttribute("aria-selected"), "true");
+      } else assert.equal(mounted, count);
       intervals.sort((a, b) => a - b);
       console.log(
         "AUTOCOMPLETE_SCROLL=" +
           JSON.stringify({
             count,
             mounted,
+            visible: end - first,
             frames: intervals.length,
             maxAdded: Math.max(...added.values()),
             p95: intervals[Math.ceil(intervals.length * 0.95) - 1],
