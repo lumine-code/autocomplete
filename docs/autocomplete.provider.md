@@ -400,6 +400,15 @@ type ServiceProvider = {
      */
     publishSuggestions(suggestions: Suggestion[]): void;
     /**
+     * While refreshing an incomplete result, narrow an open list of plain
+     * words to the extended prefix. The predicate must identify suggestions
+     * from the same source in both the previous list and its replacement.
+     * This optional preview requires filterSuggestions. It never authorizes
+     * an edit. Confirmation waits for a unique matching word in the next
+     * publication and uses its current details. Always return fresh results.
+     */
+    refineSuggestions?(owns: (suggestion: Suggestion) => boolean): void;
+    /**
      * Whether the user activated this menu manually or had it appear
      * automatically while typing.
      */

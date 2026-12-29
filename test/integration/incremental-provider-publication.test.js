@@ -23,14 +23,14 @@ describe("Incremental completion provider publication", () => {
     registrations.push(main.consumeAutocomplete(value));
     return value;
   };
-  const request = (activatedManually = false) => {
+  const request = (activatedManually = false, prefix = "a") => {
     manager.shouldDisplaySuggestions = true;
     const promise = manager.getSuggestionsFromProviders({
       editor,
       bufferPosition: editor.getCursorBufferPosition(),
       scopeDescriptor: editor.getRootScopeDescriptor(),
-      prefix: "a",
-      legacyPrefix: "a",
+      prefix,
+      legacyPrefix: prefix,
       activatedManually,
     });
     requests.push(promise);
@@ -70,6 +70,176 @@ describe("Incremental completion provider publication", () => {
     await Promise.allSettled(requests);
     for (const registration of registrations) registration.dispose();
     editor.destroy();
+  });
+
+  async function beginRefinement(t, previous = ["alpha", "atlas"]) {
+    const reply = deferred();
+    const details = t.mock.fn(() => null);
+    const inserted = t.mock.fn();
+    const list = manager.suggestionList;
+    provider(
+      ({ prefix, refineSuggestions }) => {
+        if (prefix === "a")
+          return previous.map((word) =>
+            typeof word === "string" ? { text: word, source: 1 } : word,
+          );
+        refineSuggestions((item) => item.source === 1);
+        return reply.promise;
+      },
+      {
+        filterSuggestions: true,
+        getSuggestionDetailsOnSelect: details,
+        onDidInsertSuggestion: inserted,
+      },
+    );
+    await request();
+    details.mock.resetCalls();
+    t.mock.method(manager, "requestNewSuggestions", () => {});
+    require("../../spec/editor-input").typeText(editor, "l");
+    const result = request(false, "al");
+    await globalThis.flushMicrotasks(8);
+    return { list, reply, result, details, inserted };
+  }
+
+  it("previews a growing prefix and confirms only the new source", async (t) => {
+    const { list, reply, result, details, inserted } = await beginRefinement(t, ["alpha", "axe"]);
+    assert.deepEqual(
+      list.items.map((row) => row.text),
+      ["alpha"],
+    );
+    const word = list.getSelectedItem();
+    assert.equal(word.replacementPrefix, "al");
+    assert.equal(details.mock.callCount(), 0);
+    const pending = manager.confirm(word);
+    assert.equal(await manager.confirm(word), false);
+    assert.equal(editor.getText(), "al");
+    const fresh = { text: "alpha", source: 1, version: 2 };
+    // Pressing Enter chose the default row, even if a better match arrives.
+    reply.resolve([{ text: "al", source: 1 }, fresh]);
+    await result;
+    assert.equal(await pending, true);
+    assert.equal(editor.getText(), "alpha");
+    assert.equal(inserted.mock.callCount(), 1);
+    assert.equal(inserted.mock.calls[0].arguments[0].suggestion.version, 2);
+    editor.undo();
+    assert.equal(editor.getText(), "al");
+  });
+
+  for (const reason of [
+    "cancel",
+    "move",
+    "move and return",
+    "edit",
+    "withdraw",
+    "overload",
+    "edit range",
+    "replacement prefix",
+    "other source",
+  ]) {
+    it(`cannot apply a provisional word after ${reason}`, async (t) => {
+      const { list, reply, result, inserted } = await beginRefinement(t);
+      const word = list.getSelectedItem();
+      assert.equal(word.replacementPrefix, "al");
+      const pending = manager.confirm(word);
+      const fresh = { text: word.text, source: 1 };
+      if (reason === "cancel") list.cancel();
+      if (reason === "move") list.setSelectedIndex(1);
+      if (reason === "move and return") {
+        list.setSelectedIndex(1);
+        list.setSelectedIndex(0);
+      }
+      if (reason === "edit") editor.insertText("x");
+      if (reason === "replacement prefix") fresh.replacementPrefix = "";
+      if (reason === "edit range")
+        fresh.textEdit = {
+          range: [
+            [0, 0],
+            [0, 2],
+          ],
+          newText: "wrong",
+        };
+      if (reason === "other source") fresh.source = 2;
+      reply.resolve(
+        reason === "withdraw" ? [] : reason === "overload" ? [fresh, { ...fresh }] : [fresh],
+      );
+      await result;
+      assert.equal(await pending, false);
+      assert.equal(editor.getText(), reason === "edit" ? "alx" : "al");
+      assert.equal(inserted.mock.callCount(), 0);
+    });
+  }
+
+  it("keeps a confirmed preview while a different provider publishes first", async (t) => {
+    const other = deferred();
+    provider(({ prefix }) => (prefix === "a" ? [] : other.promise), { suggestionPriority: 20 });
+    const { list, reply, result, inserted } = await beginRefinement(t, ["alpha", "axe"]);
+    const choice = list.getSelectedItem();
+    assert.equal(choice.replacementPrefix, "al");
+    const pending = manager.confirm(choice);
+    other.resolve([{ text: "aloe" }]);
+    await visible("aloe");
+    assert.ok(list.getSelectedItem() === choice, "A second provider cannot take the choice");
+    reply.resolve([{ text: "alpha", source: 1, version: 2 }]);
+    await result;
+    assert.equal(await pending, true);
+    assert.equal(editor.getText(), "alpha");
+    assert.equal(inserted.mock.callCount(), 1);
+  });
+
+  it("can confirm a new choice after moving away from a pending confirmation", async (t) => {
+    const { list, reply, result, inserted } = await beginRefinement(t, ["alpha", "alpine"]);
+    const first = manager.confirm(list.getSelectedItem());
+    list.setSelectedIndex(1);
+    const word = list.getSelectedItem();
+    const second = manager.confirm(word);
+    assert.equal(await first, false);
+    reply.resolve([
+      { text: "alpha", source: 1 },
+      { text: "alpine", source: 1 },
+    ]);
+    await result;
+    assert.equal(await second, true);
+    assert.equal(editor.getText(), word.text);
+    assert.equal(inserted.mock.callCount(), 1);
+  });
+
+  it("leaves a list with edits intact until its real replacement arrives", async (t) => {
+    const { list, result, reply } = await beginRefinement(t, [
+      {
+        text: "alpha",
+        source: 1,
+        additionalTextEdits: [
+          {
+            range: [
+              [0, 0],
+              [0, 0],
+            ],
+            newText: "import ",
+          },
+        ],
+      },
+    ]);
+    assert.equal(list.getSelectedItem().replacementPrefix, "a");
+    reply.resolve([{ text: "alpha", source: 1 }]);
+    await result;
+    assert.equal(list.getSelectedItem().replacementPrefix, "al");
+  });
+
+  it("retains a choice made during preview when a server inserts a higher-ranked match", async (t) => {
+    const { list, result, reply, details } = await beginRefinement(t, ["alpha", "alpine", "axe"]);
+    assert.equal(list.items.length, 2);
+    list.setSelectedIndex(1);
+    const selected = list.getSelectedItem().text;
+    assert.equal(details.mock.callCount(), 0);
+    reply.resolve([
+      { text: "al", source: 1 },
+      { text: "alpha", source: 1 },
+      { text: "alpine", source: 1 },
+    ]);
+    await result;
+    assert.equal(list.getSelectedItem().text, selected);
+    assert.ok(list.hasExplicitSelection());
+    assert.equal(details.mock.calls.at(-1).arguments[0].text, selected);
   });
 
   it("shows ready words without waiting for a higher-priority provider and then keeps provider order", async () => {
