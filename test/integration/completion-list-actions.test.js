@@ -215,7 +215,7 @@ describe("Keybind to navigate to descriptionMoreLink", () => {
     globalThis.assertCalledWith(
       lumine.notifications.addWarning,
       "Unable to open the completion documentation.",
-      { detail: error.message, dismissable: true },
+      { detail: error.message, persistent: true },
     );
   });
 
