@@ -34,6 +34,61 @@ describe("Inline completion provider ownership", () => {
     editor.destroy();
   });
 
+  it("publishes only the next ghost when cycling between suggestions", async () => {
+    inline.register({ getInlineCompletions: () => [{ text: "first" }, { text: "second" }] });
+    assert.equal(await inline.request(editor, "invoked"), true);
+    const updates = [];
+    const subscription = editor.onDidUpdateDecorations(() => {
+      updates.push(editor.getElement().style.getPropertyValue("--autocomplete-inline-ghost-text"));
+    });
+    try {
+      assert.equal(inline.cycle(editor), true);
+      assert.deepEqual(updates, ['"second"']);
+      assert.equal(inline.canAccept(editor), true);
+      assert.equal(editor.getText(), "abc");
+    } finally {
+      subscription.dispose();
+    }
+  });
+
+  for (const reason of ["fold", "detach"]) {
+    it(`retires a preview and its request when the anchor disappears on ${reason}`, async () => {
+      editor.setText("abc\ndef\nghi");
+      editor.setCursorBufferPosition([1, 3]);
+      const element = editor.getElement();
+      let signal;
+      inline.register({
+        getInlineCompletions(request) {
+          signal = request.signal;
+          return [{ text: " ghost\nmore" }];
+        },
+      });
+      assert.equal(await inline.request(editor, "invoked"), true);
+      assert.equal(element.classList.contains("autocomplete-inline-active"), true);
+      if (reason === "fold") editor.foldBufferRowRange(0, 1);
+      else element.remove();
+      assert.equal(signal.aborted, true);
+      assert.equal(inline.hasRequest(editor), false);
+      assert.equal(element.classList.contains("autocomplete-inline-active"), false);
+      assert.equal(element.style.getPropertyValue("--autocomplete-inline-ghost-text"), "");
+    });
+  }
+
+  it("stops building a multiline preview if its first decoration detaches the editor", async () => {
+    inline.register({ getInlineCompletions: () => [{ text: " ghost\nmore" }] });
+    const subscription = editor.onDidAddDecoration((decoration) => {
+      if (decoration.getProperties().class === "autocomplete-inline-ghost-end")
+        editor.getElement().remove();
+    });
+    try {
+      assert.equal(await inline.request(editor, "invoked"), false);
+      assert.equal(inline.hasRequest(editor), false);
+      assert.equal(editor.getDecorations({ type: "block" }).length, 0);
+    } finally {
+      subscription.dispose();
+    }
+  });
+
   it("can retire a queued provider before loading the preview and handle the first live request", async (t) => {
     const load = t.mock.method(require("node:module"), "_load");
     const requests = () =>
