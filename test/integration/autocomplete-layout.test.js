@@ -486,6 +486,8 @@ describe("Autocomplete popup layout", () => {
     await frames();
     assert.equal(view.selectedLi.querySelector(".character-match").textContent, "keywo");
     assert.equal(view.selectedLi.querySelector(".left-label").textContent, items[49].leftLabel);
+    list.changeItems(null);
+    assert.equal(view.itemLayoutKeys.length, 0);
   });
 
   it("keeps a scrolled viewport when new results fall beyond the cap", async (t) => {
