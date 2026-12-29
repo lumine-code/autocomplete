@@ -39,12 +39,11 @@
   text-decoration-color: var(--syntax-color-comment, var(--text-color-subtle));
 }
 
-/* NOTE: the Less version opened with a fallback mixin that defined
-   @syntax-color-attribute (#888) for syntax themes predating v1.93. It is
-   obsolete: --syntax-color-attribute always resolves via the fallbacks in
-   static/variables/base-variables.css. */
-
 autocomplete-suggestion-list {
+  /* The wrapper draws the arrow. Keep its changing position out of the list. */
+  --overlay-anchor-offset: initial;
+  --overlay-margin-left: initial;
+
   /* Package-local values (converted from Less variables) */
   --autocomplete-font-size-small: 0.9em;
   --autocomplete-type-icon-font-size: 1em;

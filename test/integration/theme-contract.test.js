@@ -26,6 +26,22 @@ describe("completion theme ownership", () => {
     stylesheet.dispose();
   });
 
+  it("moves the arrow without passing the changing offsets to every suggestion", () => {
+    const overlay = document.createElement("lumine-overlay");
+    overlay.className = "autocomplete";
+    overlay.style.width = "400px";
+    overlay.append(host.querySelector("autocomplete-suggestion-list"));
+    host.append(overlay);
+    overlay.style.setProperty("--overlay-margin-left", "10px");
+    for (const offset of [60, 110]) {
+      overlay.style.setProperty("--overlay-anchor-offset", offset + "px");
+      for (const arrow of ["::before", "::after"])
+        assert.equal(getComputedStyle(overlay, arrow).left, offset + 10 - 6 + "px");
+      for (const name of ["--overlay-anchor-offset", "--overlay-margin-left"])
+        assert.equal(getComputedStyle(icon).getPropertyValue(name), "");
+    }
+  });
+
   it("keeps every selected completion label on the opaque selection foreground", () => {
     host.style.setProperty("--text-color-selected", "rgb(20, 40, 60)");
     const row = host.querySelector("li");
