@@ -169,6 +169,10 @@ autocomplete-suggestion-list.select-list.popover-list {
   overflow: hidden;
   color: var(--text-color);
 
+  [data-lumine-scrollable] {
+    overscroll-behavior: contain;
+  }
+
   .suggestion-list-scroller {
     overflow-y: auto;
     /* Never scroll horizontally: long entries are already capped by the

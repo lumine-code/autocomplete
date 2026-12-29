@@ -387,6 +387,37 @@ describe("Autocomplete popup layout", () => {
     assert.ok(Math.abs(geometry().width - before.width) < 0.5 * 10 ** -0);
   });
 
+  it("keeps wheel input on overflowing suggestions and documentation but releases a short list", async (t) => {
+    const received = t.mock.fn();
+    editorView.addEventListener("wheel", received, { passive: true });
+    t.after(() => editorView.removeEventListener("wheel", received));
+    const wheel = (node) =>
+      node.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -120,
+        }),
+      );
+    const items = suggestions();
+    items[0].description = "More information.\n".repeat(80);
+    show(items);
+    await frames(6);
+    for (const port of [view.scroller, view.descriptionContent]) {
+      assert.ok(port.scrollHeight > port.clientHeight);
+      assert.equal(getComputedStyle(port).overscrollBehaviorY, "contain");
+      port.scrollTop = 0;
+      wheel(port.firstElementChild ?? port);
+      assert.equal(received.mock.callCount(), 0);
+    }
+    list.changeItems(suggestions(2));
+    await frames(6);
+    assert.equal(view.scroller.scrollHeight, view.scroller.clientHeight);
+    assert.equal(getComputedStyle(view.scroller).overscrollBehaviorY, "auto");
+    wheel(view.ol.firstElementChild);
+    assert.equal(received.mock.callCount(), 1);
+  });
+
   it("uses shared scrollbars for the mounted list and late documentation until dismissal", async () => {
     const items = suggestions();
     const tracks = () =>
