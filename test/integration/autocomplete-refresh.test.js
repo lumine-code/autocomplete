@@ -141,12 +141,47 @@ describe("Autocomplete documentation during refresh", () => {
     }
   });
 
-  it("compares the original identity when resolve has added a label", async () => {
-    await openDocumentedList({ leftLabel: "Resolved unit type" });
+  it("keeps the original symbol's resolved columns steady until replacement details arrive", async () => {
+    const labels = {
+      leftLabel: "Resolved unit type",
+      displayTextDetail: "(magnitude: number)",
+      rightLabel: "units",
+    };
+    await openDocumentedList(labels);
+    const left = () => view.selectedLi.querySelector(".word-container").offsetLeft;
+    const width = () => view.element.getBoundingClientRect().width;
+    const first = { left: left(), width: width() };
+    const sample = () => {
+      assert.equal(view.selectedLi.querySelector(".left-label").textContent, labels.leftLabel);
+      assert.equal(view.selectedLi.querySelector(".right-label").textContent, labels.rightLabel);
+      assert.equal(
+        view.selectedLi.querySelector(".word-detail").textContent,
+        labels.displayTextDetail,
+      );
+      assert.ok(Math.abs(left() - first.left) <= 1);
+      assert.ok(Math.abs(width() - first.width) <= 1);
+    };
     await type("N");
 
+    sample();
+    assert.equal(manager.suggestionList.getSelectedItem().leftLabel, undefined);
+    assert.equal(manager.suggestionList.getSelectedItem().replacementPrefix, "kN");
     assert.equal(view.descriptionContainer.style.display, "block");
     assert.ok(view.descriptionContent.textContent.includes("Unit documentation."));
+    await finishDetails(1, { descriptionMarkdown: documentation, ...labels });
+    sample();
+  });
+
+  it("drops retained labels when a new resolve omits them or the symbol changes", async () => {
+    await openDocumentedList({ leftLabel: "Old label" });
+    const label = () => view.selectedLi.querySelector(".left-label").textContent;
+    await type("N");
+    assert.equal(label(), "Old label");
+    await finishDetails(1, { rightLabel: "New label" });
+    assert.equal(label(), "");
+    nextText = "knownfiles";
+    await type("o");
+    assert.equal(view.selectedLi.querySelector(".right-label").textContent, "");
   });
 
   it("replaces the retained documentation when the new resolve changes it", async () => {
@@ -155,6 +190,13 @@ describe("Autocomplete documentation during refresh", () => {
     await finishDetails(1, { description: "Updated unit documentation." });
 
     assert.equal(view.descriptionContent.textContent, "Updated unit documentation.");
+  });
+
+  it("does not reuse labels or documentation from a different resolve session", async () => {
+    await openDocumentedList({ _lspSession: {}, leftLabel: "Foreign label" });
+    await type("N");
+    assert.equal(view.selectedLi.querySelector(".left-label").textContent, "");
+    assert.equal(view.descriptionContainer.style.display, "none");
   });
 
   it("removes retained documentation when the new resolve explicitly has none", async () => {

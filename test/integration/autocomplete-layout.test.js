@@ -418,6 +418,108 @@ describe("Autocomplete popup layout", () => {
     assert.equal(view.selectedLi.querySelector(".right-label").textContent, "Resolved module");
   });
 
+  it("measures a same-frame resolve once and reuses the highlighted runs while typing", async (t) => {
+    show(suggestions(40));
+    await frames();
+    const word = view.selectedLi.querySelector(".word");
+    const highlight = word.firstChild;
+    const suffix = word.lastChild;
+    const query = t.mock.method(lumine.tools.completionMatcher, "createQuery");
+    const render = t.mock.method(view, "renderItem");
+    const measure = t.mock.method(view, "readUIPropsFromDOM");
+    const prepare = t.mock.method(view, "prepareLayoutMeasurement");
+    const items = suggestions(40).map((item) => ({ ...item, replacementPrefix: "key" }));
+    list.changeItems(items);
+    list.replaceItem(items[0], { ...items[0], leftLabel: "Long resolved label" });
+    list.replaceItem(items[19], { ...items[19], rightLabel: "deferred" });
+    await frames();
+
+    assert.equal(query.mock.calls.filter(({ arguments: [prefix] }) => prefix === "key").length, 1);
+    assert.equal(render.mock.callCount(), 11);
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(measure.mock.callCount(), 1);
+    assert.ok(word.firstChild === highlight && word.lastChild === suffix, "keep both runs");
+    assert.equal(highlight.textContent, "key");
+    assert.equal(suffix.textContent, "word0");
+    assert.equal(view.selectedLi.querySelector(".left-label").textContent, "Long resolved label");
+    assert.equal(view.ol.querySelector(".sizing-row"), null);
+    list.setSelectedIndex(19);
+    await frames();
+    assert.equal(view.selectedLi.querySelector(".right-label").textContent, "deferred");
+  });
+
+  it("reuses columns for a growing prefix and remeasures changed or resized deferred rows", async (t) => {
+    const items = suggestions(50);
+    const provider = { getSuggestionDetailsOnSelect: () => null };
+    items[0].provider = provider;
+    items[49].displayText = "";
+    items[49].text = "keyword_with_a_sufficiently_wide_name";
+    show(items);
+    await frames(6);
+    const before = geometry();
+    const size = t.mock.method(view, "renderSizingRow");
+    const refresh = (prefix) =>
+      list.changeItems(items.map((item) => ({ ...item, replacementPrefix: prefix })));
+    refresh("ke");
+    await frames();
+    refresh("key");
+    await frames();
+    assert.equal(size.mock.callCount(), 0);
+    assert.deepEqual(geometry(), before);
+    assert.equal(view.selectedLi.querySelector(".character-match").textContent, "key");
+    assert.equal(
+      editorView.getInputElement().getAttribute("aria-activedescendant"),
+      view.selectedLi.id,
+    );
+    delete items[49].displayText;
+    refresh("keyw");
+    await frames();
+    assert.equal(size.mock.callCount(), 1);
+    assert.ok(geometry().width > before.width);
+    const height = view.uiProps.itemHeight;
+    view.element.style.fontSize = "21px";
+    refresh("keywo");
+    await frames();
+    assert.equal(size.mock.callCount(), 2);
+    assert.notEqual(view.uiProps.itemHeight, height);
+    list.setSelectedIndex(49);
+    await frames();
+    assert.equal(view.selectedLi.querySelector(".character-match").textContent, "keywo");
+    assert.equal(view.selectedLi.querySelector(".left-label").textContent, items[49].leftLabel);
+  });
+
+  it("keeps a scrolled viewport when new results fall beyond the cap", async (t) => {
+    lumine.config.set("autocomplete.maxSuggestions", 40);
+    const items = suggestions(50).map(Object.freeze);
+    show(items.slice(0, 40));
+    await frames();
+    const port = view.scroller;
+    port.scrollTop = port.scrollHeight;
+    await frames(6);
+    const top = port.scrollTop;
+    assert.ok(top > 0);
+    const last = view.rowAt(39);
+    const measure = t.mock.method(view, "readUIPropsFromDOM");
+    const changed = t.mock.fn();
+    const subscription = list.onDidChangeItems(changed);
+    t.after(() => subscription.dispose());
+    list.changeItems(items, { preserveSelection: true });
+    await frames();
+    assert.equal(changed.mock.callCount(), 1);
+    assert.equal(list.items.length, 50);
+    assert.equal(measure.mock.callCount(), 0);
+    assert.equal(port.scrollTop, top);
+    assert.ok(view.rowAt(39) === last, "retain the scrolled row");
+    assert.equal(
+      editorView.getInputElement().getAttribute("aria-activedescendant"),
+      view.rowAt(0).id,
+    );
+    lumine.config.set("autocomplete.maxSuggestions", 50);
+    list.setSelectedIndex(49);
+    await frames();
+    assert.equal(view.selectedLi.querySelector(".word").textContent, "keyword49");
+  });
+
   it("refits the columns when a pinned suggestion gives way to a deferred result", async () => {
     lumine.config.set("autocomplete.maxSuggestions", 12);
     const items = suggestions(12);
