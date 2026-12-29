@@ -245,6 +245,99 @@ describe("Autocomplete popup layout", () => {
     assert.equal(editorView.style.getPropertyValue(name), "");
   });
 
+  it("positions the pointer in the typing frame without forcing another editor update", async (t) => {
+    show(suggestions(12));
+    await frames();
+    const component = editorView.getComponent();
+    const overlay = view.element.closest("lumine-overlay.autocomplete");
+    const position = component.pixelPositionForScreenPosition.bind(component);
+    const update = component.updateSync.bind(component);
+    let measuring = false;
+    let forcedUpdates = 0;
+    t.mock.method(component, "pixelPositionForScreenPosition", (point) => {
+      measuring = true;
+      try {
+        return position(point);
+      } finally {
+        measuring = false;
+      }
+    });
+    t.mock.method(component, "updateSync", (...args) => {
+      if (measuring) forcedUpdates++;
+      return update(...args);
+    });
+    // Keep the previous rows visible while the next provider is pending.
+    t.mock.method(manager, "requestNewSuggestions", () => {});
+    for (const text of "eyword") {
+      typeText(editor, text);
+      lumine.views.performDocumentUpdate();
+      assert.ok(overlay.isConnected, "Keep the original popup mounted");
+      const actual = overlay.style.getPropertyValue("--autocomplete-caret-offset");
+      assert.equal(forcedUpdates, 0, "The editor should measure the caret only once per frame");
+      const caret = position(editor.getCursorScreenPosition());
+      const start = position(editor.screenPositionForBufferPosition([0, 0]));
+      assert.equal(actual, `${Math.round(caret.left - start.left)}px`);
+    }
+  });
+
+  it("ignores a queued pointer write after the popup has been remounted", async (t) => {
+    show(suggestions(2));
+    await frames();
+    const reads = [];
+    const writes = [];
+    const read = t.mock.method(lumine.views, "readDocument", (fn) => reads.push(fn));
+    const write = t.mock.method(lumine.views, "updateDocument", (fn) => writes.push(fn));
+    list.updateCaretOffset(editor);
+    reads[0]();
+    list.updateCaretOffset(editor);
+    assert.equal(reads.length, 1);
+    assert.equal(writes.length, 1);
+    read.mock.restore();
+    write.mock.restore();
+    list.hide();
+    list.showAtCursorPosition(editor);
+    await frames();
+    const overlay = view.element.closest("lumine-overlay.autocomplete");
+    const position = t.mock.method(editorView.getComponent(), "pixelPositionForScreenPosition");
+    writes[0]();
+    assert.equal(position.mock.callCount(), 0);
+    assert.equal(overlay.style.getPropertyValue("--autocomplete-caret-offset"), "");
+  });
+
+  it("resets the scroll offset after writing the current rows, including reused columns", async (t) => {
+    show(suggestions(12));
+    await frames();
+    const port = view.scroller;
+    const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    const labels = [];
+    Object.defineProperty(port, "scrollTop", {
+      configurable: true,
+      get() {
+        return get.call(this);
+      },
+      set(value) {
+        if (value === 0) labels.push(view.ol.querySelector(".word")?.textContent);
+        set.call(this, value);
+      },
+    });
+    t.after(() => Reflect.deleteProperty(port, "scrollTop"));
+    for (const prefix of ["ke", "key"]) {
+      port.scrollTop = 16;
+      assert.ok(port.scrollTop > 0, "Scroll before the browser delivers its event");
+      list.changeItems(
+        suggestions(12).map((item) => ({
+          ...item,
+          text: item.text + "_updated",
+          replacementPrefix: prefix,
+        })),
+      );
+      lumine.views.performDocumentUpdate();
+      assert.equal(port.scrollTop, 0);
+      assert.equal(view.selectedLi.querySelector(".character-match").textContent, prefix);
+    }
+    assert.deepEqual(labels, ["keyword0_updated", "keyword0_updated"]);
+  });
+
   it("keeps a selection made before the popup's first measurement", async () => {
     const reads = [];
     const readDocument = mock.method(lumine.views, "readDocument", (callback) =>
