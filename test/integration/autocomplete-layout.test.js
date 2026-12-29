@@ -318,6 +318,135 @@ describe("Autocomplete popup layout", () => {
     assert.equal(view.ol.lastChild.offsetHeight, view.ol.firstChild.offsetHeight);
   });
 
+  it("keeps the first overflowing popup the same width when refreshed and reopened", async () => {
+    const items = suggestions(11);
+    items[10].text = "keyword_with_a_sufficiently_wide_name";
+    items[10].leftLabel = "Additional module name";
+    items[10].rightLabel = "A description";
+    show(items);
+    await frames();
+    const expected = geometry();
+    assert.ok(view.scroller.scrollHeight > view.scroller.clientHeight);
+    const check = () => {
+      const actual = geometry();
+      for (const key of ["width", "word", "left", "height"])
+        assert.ok(
+          Math.abs(expected[key] - actual[key]) <= 1,
+          JSON.stringify({ key, expected, actual }),
+        );
+    };
+    list.changeItems(items.slice());
+    await frames();
+    check();
+    list.hide();
+    list.changeItems([]);
+    await frames(2);
+    show(items.slice());
+    await frames();
+    check();
+    list.changeItems(items.slice(0, 3));
+    await frames();
+    assert.equal(view.scroller.clientWidth, view.scroller.offsetWidth);
+  });
+
+  it("measures the widest deferred columns with bounded temporary markup for plain text", async (t) => {
+    lumine.config.set("autocomplete.maxSuggestions", 1000);
+    const items = suggestions(1000);
+    const widest = {
+      ...items[990],
+      displayText: "keyword WWWWWW Łódź Δ 中",
+      leftLabel: "Import from library",
+      rightLabel: "group of symbols",
+      replacementPrefix: "",
+    };
+    show([...items.slice(0, 10), widest]);
+    await frames();
+    const widths = () =>
+      Array.from(view.ol.firstChild.children, (cell) => cell.getBoundingClientRect().width);
+    const expected = widths();
+    const sizes = [];
+    const measure = view.renderSizingRow;
+    t.mock.method(view, "renderSizingRow", function (items) {
+      measure.call(this, items);
+      sizes.push(this.sizingRow.querySelectorAll("*").length);
+    });
+    for (const count of [200, 1000]) {
+      list.changeItems([...items.slice(0, count - 1), widest]);
+      await frames();
+      const actual = widths();
+      for (let i = 0; i < expected.length; i++) {
+        assert.ok(
+          Math.abs(actual[i] - expected[i]) <= 1,
+          JSON.stringify({ actual, expected, count }),
+        );
+      }
+      assert.ok(!view.sizingRow);
+      assert.ok(sizes.at(-1) < 30, "bounded measurement DOM for " + count + " suggestions");
+    }
+    view.moveSelectionToBottom();
+    await frames();
+    assert.equal(view.selectedLi.querySelector(".word").textContent, widest.displayText);
+  });
+
+  it("renders the final provider publication once and discards older detail measurements", async (t) => {
+    show(suggestions(3));
+    await frames(6);
+    const write = t.mock.method(view, "renderItems");
+    const measure = t.mock.method(view, "readUIPropsFromDOM");
+    const prepare = t.mock.method(view, "prepareLayoutMeasurement");
+    const first = suggestions(32);
+    list.changeItems(first);
+    list.replaceItem(first[0], { ...first[0], leftLabel: "Stale import" });
+    list.changeItems(suggestions(25));
+    const last = suggestions(18);
+    last[0].text = "keywordFinal";
+    list.changeItems(last);
+    await frames();
+    assert.equal(view.selectedLi.querySelector(".word").textContent, last[0].text);
+    assert.equal(write.mock.callCount(), 1);
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(measure.mock.callCount(), 1);
+
+    list.replaceItem(last[0], { ...last[0], leftLabel: "Current import" });
+    list.replaceItem(last[16], { ...last[16], rightLabel: "Resolved module" });
+    await frames();
+    assert.equal(prepare.mock.callCount(), 1);
+    assert.equal(measure.mock.callCount(), 2);
+    assert.equal(view.selectedLi.querySelector(".left-label").textContent, "Current import");
+    list.setSelectedIndex(16);
+    await frames();
+    assert.equal(view.selectedLi.querySelector(".right-label").textContent, "Resolved module");
+  });
+
+  it("refits the columns when a pinned suggestion gives way to a deferred result", async () => {
+    lumine.config.set("autocomplete.maxSuggestions", 12);
+    const items = suggestions(12);
+    const choice = items[11];
+    show(items);
+    await frames();
+    list.setSelectedIndex(11);
+    const refreshed = suggestions(12);
+    refreshed[11].leftLabel = "New module after refresh";
+    list.changeItems([...refreshed, choice], { preserveSelection: true });
+    await frames();
+    assert.ok(list.getSelectedItem() === choice);
+    list.setSelectedIndex(1);
+    await frames();
+    assert.ok(list.displayedItems[11] === refreshed[11]);
+    assert.ok(!view.sizingRow, "remove the temporary row after unpinning");
+    assert.equal(view.ol.style.tableLayout, "fixed");
+    assert.equal(view.selectedLi.dataset.index, "1");
+    assert.equal(
+      editorView.getInputElement().getAttribute("aria-activedescendant"),
+      view.selectedLi.id,
+    );
+    const width = geometry().word;
+    list.setSelectedIndex(11);
+    await frames();
+    assert.equal(view.selectedLi.querySelector(".left-label").textContent, refreshed[11].leftLabel);
+    assert.ok(Math.abs(geometry().word - width) <= 1);
+  });
+
   it("reserves the capped scroll range before deferred rows render", async () => {
     lumine.config.set("autocomplete.maxSuggestions", 120);
     show(suggestions(250));

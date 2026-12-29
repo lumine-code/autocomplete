@@ -88,12 +88,15 @@ describe("when the matched prefix is highlighted", () => {
     assert.ok(editorView.querySelector(".autocomplete") instanceof HTMLElement);
 
     let word = editorView.querySelector(".autocomplete li span.word");
-    assert.equal(word.childNodes.length, 5);
+    assert.equal(word.childNodes.length, 4);
     assert.ok(word.childNodes[0].classList.contains("character-match"));
+    assert.equal(word.childNodes[0].textContent, "i");
     assert.equal(word.childNodes[1].nodeType, Node.TEXT_NODE);
+    assert.equal(word.childNodes[1].textContent, "t");
     assert.ok(word.childNodes[2].classList.contains("character-match"));
-    assert.ok(word.childNodes[3].classList.contains("character-match"));
-    assert.equal(word.childNodes[4].nodeType, Node.TEXT_NODE);
+    assert.equal(word.childNodes[2].textContent, "em");
+    assert.equal(word.childNodes[3].nodeType, Node.TEXT_NODE);
+    assert.equal(word.childNodes[3].textContent, "s");
   });
 
   it("highlights repeated characters in the prefix", async () => {
@@ -111,12 +114,11 @@ describe("when the matched prefix is highlighted", () => {
     assert.ok(editorView.querySelector(".autocomplete") instanceof HTMLElement);
 
     let word = editorView.querySelector(".autocomplete li span.word");
-    assert.equal(word.childNodes.length, 4);
+    assert.equal(word.childNodes.length, 2);
     assert.ok(word.childNodes[0].classList.contains("character-match"));
-    assert.ok(word.childNodes[1].classList.contains("character-match"));
-    assert.ok(word.childNodes[2].classList.contains("character-match"));
-    assert.equal(word.childNodes[3].nodeType, 3); // text
-    assert.equal(word.childNodes[3].textContent, "ly");
+    assert.equal(word.childNodes[0].textContent, "app");
+    assert.equal(word.childNodes[1].nodeType, Node.TEXT_NODE);
+    assert.equal(word.childNodes[1].textContent, "ly");
   });
 
   describe("when the prefix does not match the word", () => {

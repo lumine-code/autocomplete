@@ -91,6 +91,35 @@ describe("Suggestion List Element", () => {
       assert.notEqual(icon.querySelector(".icon-move-right"), null);
     });
 
+    it("keeps unchanged generated icons and labels and always clears replaced markup", () => {
+      const item = { type: "variable", text: "value", leftLabel: "module", rightLabel: "local" };
+      const row = suggestionListElement.renderItem(item);
+      const icon = () => row.querySelector(".icon-container").firstElementChild;
+      const label = row.querySelector(".left-label");
+      const originalIcon = icon(),
+        originalText = label.firstChild;
+      suggestionListElement.renderItem({ ...item, text: "valueNext" });
+      assert.ok(icon() === originalIcon);
+      assert.ok(label.firstChild === originalText);
+      assert.equal(row.querySelector(".word").textContent, "valueNext");
+      suggestionListElement.renderItem({
+        ...item,
+        iconHTML: "<b>v</b>",
+        leftLabelHTML: "<i>module</i>",
+      });
+      assert.ok(icon().querySelector("b"));
+      assert.ok(label.querySelector("i"));
+      suggestionListElement.renderItem(item);
+      assert.ok(!icon().querySelector("b"));
+      assert.ok(icon().querySelector(".icon-letter"));
+      assert.ok(!label.firstElementChild);
+      assert.equal(label.textContent, "module");
+      suggestionListElement.renderItem({ ...item, iconHTML: false });
+      assert.ok(!icon());
+      suggestionListElement.renderItem({ ...item, type: "function" });
+      assert.equal(icon().textContent, "f");
+    });
+
     it("renders the label detail after the word", () => {
       suggestionListElement.renderItem({ text: "readFile", displayTextDetail: "(path: string)" });
       const container = suggestionListElement.selectedLi.querySelector(".word-container");
@@ -692,6 +721,19 @@ describe("Suggestion List Element", () => {
   });
 
   describe("getDisplayHTML", () => {
+    it("keeps matched runs intact across non-BMP letters and splits them at snippet boundaries", () => {
+      for (const index of [3, 4]) {
+        const fragment = suggestionListElement.getDisplayFragment({
+          snippet: "ab${1:Ł𐐀}cd",
+          characterMatchIndices: [5, index, 0, 1, 2, 6, 6],
+        });
+        assert.equal(
+          fragmentToHtml(fragment),
+          '<span class="character-match">ab</span><span class="snippet-completion"><span class="character-match">Ł𐐀</span></span><span class="character-match">cd</span>',
+        );
+      }
+    });
+
     it("uses displayText over text or snippet", () => {
       let text = "abcd()";
       let snippet = undefined;
