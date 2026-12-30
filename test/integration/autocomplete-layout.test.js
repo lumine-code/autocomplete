@@ -583,6 +583,49 @@ describe("Autocomplete popup layout", () => {
     assert.equal(view.itemLayoutKeys.length, 0);
   });
 
+  it("reuses measured columns on Backspace until a deferred label changes the fit", async (t) => {
+    const words = (prefix) =>
+      Array.from({ length: 12 }, (_, i) => ({
+        text: prefix + "Option" + i,
+        type: "variable",
+        replacementPrefix: prefix,
+      }));
+    show(words("k"));
+    await frames(6);
+    const input = editorView.getInputElement();
+    const anchor = geometry();
+    const first = view.selectedLi;
+    const refresh = async (prefix) => {
+      list.changeItems(words(prefix));
+      await frames(3);
+      assert.ok(view.selectedLi === first, "keep the first option mounted");
+      assert.equal(first.querySelector(".word").textContent, prefix + "Option0");
+      assert.equal(first.querySelector(".character-match").textContent, prefix);
+      assert.equal(input.getAttribute("aria-activedescendant"), first.id);
+      assert.deepEqual(geometry(), anchor);
+    };
+    await refresh("ke");
+    await refresh("key");
+    const read = t.mock.method(view, "readUIPropsFromDOM");
+    const size = t.mock.method(view, "renderSizingRow");
+    await refresh("ke");
+    await refresh("key");
+    assert.equal(read.mock.callCount(), 0);
+    assert.equal(size.mock.callCount(), 0);
+    const wider = words("key");
+    wider[11].leftLabel = "The only module label in this entire list";
+    list.changeItems(wider);
+    await frames(3);
+    assert.equal(read.mock.callCount(), 1);
+    assert.ok(geometry().width > anchor.width);
+    await refresh("ke");
+    assert.equal(read.mock.callCount(), 2);
+    list.setSelectedIndex(11);
+    await frames(3);
+    assert.equal(view.selectedLi.querySelector(".word").textContent, "keOption11");
+    assert.equal(view.selectedLi.querySelector(".left-label").textContent, "");
+  });
+
   it("keeps a scrolled viewport when new results fall beyond the cap", async (t) => {
     lumine.config.set("autocomplete.maxSuggestions", 40);
     const items = suggestions(50).map(Object.freeze);
