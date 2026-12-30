@@ -583,7 +583,7 @@ describe("Autocomplete popup layout", () => {
     assert.equal(view.itemLayoutKeys.length, 0);
   });
 
-  it("reuses measured columns on Backspace until a deferred label changes the fit", async (t) => {
+  it("restores measured widths and the scroll range across Backspace and retyping", async (t) => {
     const words = (prefix) =>
       Array.from({ length: 12 }, (_, i) => ({
         text: prefix + "Option" + i,
@@ -613,13 +613,30 @@ describe("Autocomplete popup layout", () => {
     assert.equal(read.mock.callCount(), 0);
     assert.equal(size.mock.callCount(), 0);
     const wider = words("key");
-    wider[11].leftLabel = "The only module label in this entire list";
+    wider.push({
+      ...wider[11],
+      text: "keyOption12",
+      leftLabel: "The only module label in this entire list",
+    });
+    const height = view.scroller.scrollHeight;
     list.changeItems(wider);
     await frames(3);
     assert.equal(read.mock.callCount(), 1);
-    assert.ok(geometry().width > anchor.width);
+    const wide = geometry();
+    assert.ok(wide.width > anchor.width);
+    assert.equal(view.scroller.scrollHeight, height + view.uiProps.itemHeight);
     await refresh("ke");
-    assert.equal(read.mock.callCount(), 2);
+    assert.equal(read.mock.callCount(), 1);
+    assert.equal(view.scroller.scrollHeight, height);
+    assert.equal(first.getAttribute("aria-setsize"), "12");
+    list.changeItems(wider.map((item) => ({ ...item })));
+    await frames(3);
+    assert.deepEqual(geometry(), wide);
+    assert.equal(first.getAttribute("aria-setsize"), "13");
+    assert.equal(view.scroller.scrollHeight, height + view.uiProps.itemHeight);
+    assert.equal(size.mock.callCount(), 1);
+    await refresh("ke");
+    assert.equal(read.mock.callCount(), 1);
     list.setSelectedIndex(11);
     await frames(3);
     assert.equal(view.selectedLi.querySelector(".word").textContent, "keOption11");

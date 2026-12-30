@@ -73,6 +73,20 @@ describe("Autocomplete syntax request lifetime", () => {
     assert.equal(editor.getBuffer().getLanguageMode().asynchronousSyntax, true);
   }
 
+  // prepare() already mocks this scheduler. A second mock on the same
+  // method restores the synchronous shim into the next test at teardown.
+  async function captureWrites(action) {
+    const writes = [];
+    const update = lumine.views.updateDocument.mock;
+    update.mockImplementation((fn) => writes.push(fn));
+    try {
+      await action();
+    } finally {
+      update.mockImplementation((fn) => fn());
+    }
+    return writes;
+  }
+
   it("tracks a growing and shrinking word while syntax is pending without publishing old edits", async (t) => {
     await useWorker(t);
     const first = suggestions();
@@ -114,10 +128,68 @@ describe("Autocomplete syntax request lifetime", () => {
     assert.ok(requests.every(({ signal }) => signal.aborted));
   });
 
+  it("uses the displayed type for a buffer word without another worker round trip", async (t) => {
+    await useWorker(t);
+    registration.dispose();
+    editor.setText("function console() {}\nc");
+    editor.setCursorBufferPosition([1, 1]);
+    await editor.whenGrammarSettled();
+    const [scope] = await editor.getScopeDescriptorsForBufferPositions([[0, 10]]);
+    const read = editor.scopeDescriptorForBufferPosition.bind(editor);
+    t.mock.method(editor, "scopeDescriptorForBufferPosition", (point) =>
+      point.row === 0 && point.column === 9 ? scope : read(point),
+    );
+    const lookup = t.mock.method(editor, "getScopeDescriptorsForBufferPositions");
+    await suggestions();
+    const word = manager.suggestionList.items.find((item) => item.text === "console");
+    assert.equal(word?.type, "function");
+    assert.ok(
+      !lookup.mock.calls.some(({ arguments: [positions] }) =>
+        positions.some((point) => point.row === 0 && point.column === 9),
+      ),
+      "known display metadata should not stall the word list",
+    );
+  });
+
+  it("refreshes built-in word highlights through a reversal while preserving the original indices", async (t) => {
+    await useWorker(t);
+    registration.dispose();
+    editor.setText("constant console\nc");
+    editor.setCursorBufferPosition([1, 1]);
+    await editor.whenGrammarSettled();
+    await suggestions();
+    const list = manager.suggestionList;
+    const view = list.suggestionListElement;
+    await globalThis.waitForFrames(
+      () => view.element.isConnected && !view.element.hasAttribute("data-render-pending"),
+    );
+    const index = list.displayedItems.findIndex((item) => item.text === "console");
+    assert.ok(index >= 0, "a real word from the buffer");
+    const item = list.displayedItems[index];
+    assert.deepEqual(item.characterMatchIndices, [0]);
+    const row = view.rowAt(index);
+    const pending = Promise.withResolvers();
+    t.mock.method(editor, "getScopeDescriptorsForBufferPositions", () => pending.promise);
+    try {
+      for (const prefix of ["co", "con", "co", "c"]) {
+        if (prefix.length > editor.getCursorBufferPosition().column)
+          await typeText(editor, prefix.at(-1));
+        else await deleteText(editor);
+        assert.ok(view.rowAt(index) === row, "retain the same word");
+        assert.equal(row.querySelector(".character-match").textContent, prefix);
+        assert.deepEqual(item.characterMatchIndices, [0]);
+        assert.equal(item.replacementPrefix, "c");
+      }
+    } finally {
+      manager.cancelSuggestions();
+      pending.resolve(null);
+    }
+  });
+
   it("leaves provider highlights alone and discards a pending write after closing", async (t) => {
     await useWorker(t);
     const first = suggestions();
-    release([{ text: "console", characterMatchIndices: [2] }]);
+    release([{ text: "console", characterMatchIndices: [2] }, { text: "constant" }]);
     await first;
     const list = manager.suggestionList;
     const view = list.suggestionListElement;
@@ -128,10 +200,8 @@ describe("Autocomplete syntax request lifetime", () => {
     t.mock.method(editor, "getScopeDescriptorsForBufferPositions", () => pending.promise);
     await typeText(editor, "o");
     assert.equal(view.selectedLi.querySelector(".character-match").textContent, "n");
-    const writes = [];
-    const write = t.mock.method(lumine.views, "updateDocument", (fn) => writes.push(fn));
-    await typeText(editor, "n");
-    write.mock.restore();
+    assert.equal(view.rowAt(1).querySelector(".character-match").textContent, "co");
+    const writes = await captureWrites(() => typeText(editor, "n"));
     manager.cancelSuggestions();
     const render = t.mock.method(view, "renderWord");
     for (const fn of writes) fn();
