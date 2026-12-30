@@ -24,3 +24,28 @@ Each JSON line records one burst. Durations in `queue`, `input`, `popup`, `gaps`
 - Keep geometry runs separate. Check `blanks`, `jumps` and `wrongChoice` for unexpected visibility, anchor and selection or documentation changes. `spread` gives the ranges of left, top, width, height and word-column position in CSS pixels. A wider label can legitimately increase width.
 
 The workspace lock coordinates participating `lem` commands. Check for independent runners before using the samples. Keep raw samples local.
+
+## Windows comparison, 30 December 2026
+
+The measured change was earlier highlighting of words already on screen. An incomplete provider still has to return an authoritative result before confirmation. The short provider changes every label after each edit, so the existing text cannot always show the next result. In this workload its Backspace median increased by 6.8 ms. The two workloads with stable labels showed a much faster response.
+
+The baseline used Autocomplete `12fda56` and Core `e62e85c581`. The candidate used Autocomplete `04a3b0c` plus the two runtime changes from `e657fad`, and Core `b3281a4a7f`. Both ran on Windows x64, Node 24.24.0 and Electron 45.8.2, with the same installed dependencies, 253 active packages, One Day UI and syntax, a 525 × 1276 CSS pixel viewport, scale 1, soft wrap and worker syntax. The focused window's median idle interval was 6.07 ms.
+
+The final timed comparison ran the candidate first, then the baseline, each in a fresh profile with `--order js,py,ipy,js --intervals 12,8,20`. Both used the same driver. A process monitor excluded a pair if another workload was detected during either sample. This left 84 of 96 matched bursts per revision. The first JavaScript visit is separate from the table. The first key took 36.43 ms to reach the editor layout on the baseline and 36.88 ms on the candidate.
+
+The table covers the remaining 66 matched bursts, or 1,584 keys per revision. Each timing cell gives **median / p95 / maximum** in milliseconds.
+
+| Provider    | Input     | Keys | Editor before        | Editor after        | Visible completion before | Visible completion after |
+| ----------- | --------- | ---: | -------------------- | ------------------- | ------------------------- | ------------------------ |
+| Closed      | Type      |  192 | 5.28 / 9.08 / 31.51  | 5.04 / 8.01 / 15.81 | —                         | —                        |
+| Closed      | Backspace |  192 | 5.20 / 7.75 / 12.32  | 5.00 / 7.33 / 10.42 | —                         | —                        |
+| 12 changing | Type      |  192 | 5.45 / 9.57 / 20.12  | 4.94 / 7.81 / 12.35 | 40.10 / 218.16 / 281.74   | 36.87 / 210.51 / 288.24  |
+| 12 changing | Backspace |  192 | 5.30 / 8.20 / 9.91   | 5.47 / 8.82 / 11.81 | 40.70 / 240.06 / 305.97   | 47.46 / 244.53 / 296.63  |
+| 200 stable  | Type      |  192 | 4.75 / 7.42 / 9.97   | 5.27 / 8.33 / 13.78 | 35.61 / 229.85 / 300.68   | 9.43 / 12.63 / 19.68     |
+| 200 stable  | Backspace |  192 | 5.31 / 9.22 / 14.63  | 5.59 / 8.28 / 10.72 | 39.70 / 252.34 / 326.73   | 9.57 / 12.36 / 13.79     |
+| 50 ms delay | Type      |  216 | 4.99 / 8.15 / 15.59  | 5.39 / 8.21 / 13.37 | 218.34 / 474.56 / 536.67  | 9.41 / 20.33 / 36.63     |
+| 50 ms delay | Backspace |  216 | 5.35 / 10.10 / 15.41 | 5.42 / 8.13 / 10.07 | 238.42 / 476.72 / 552.05  | 9.49 / 23.68 / 34.75     |
+
+Across the warm input bursts, editor layout times changed from 5.24 / 8.65 / 31.51 to 5.31 / 8.13 / 15.81 ms. Frame intervals changed from 6.07 / 6.13 / 30.35 to 6.07 / 6.12 / 18.19 ms, with 122 and 67 estimated missed callbacks respectively. In the delayed case the median time from the final key to a settled result was still 70.13 ms for typing and 76.36 ms for Backspace.
+
+The separate geometry pass used `--geometry --intervals 12 --order py,ipy,js`. With delayed answers the baseline lost the expected selection or documentation in 128 of 369 sampled frames and the popup height varied by 28 px. The candidate had zero such frames out of 345 and a constant height. Across all 956 open-list candidate frames the popup stayed visible, the anchor stayed within one pixel of the line and the word column held its position. The changing labels widened the box by up to 58 px on both revisions.
