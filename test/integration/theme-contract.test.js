@@ -16,7 +16,7 @@ describe("completion theme ownership", () => {
     host = document.createElement("div");
     host.className = "theme-one-day-ui";
     host.innerHTML =
-      '<autocomplete-suggestion-list class="select-list popover-list"><ol class="list-group"><li><span class="icon-container"><i class="icon class"><span class="icon-letter">C</span></i></span></li></ol></autocomplete-suggestion-list>';
+      '<autocomplete-suggestion-list class="select-list popover-list"><div class="suggestion-list-scroller"><ol class="list-group" role="listbox"><li role="option"><span class="icon-container"><i class="icon class"><span class="icon-letter">C</span></i></span></li></ol></div></autocomplete-suggestion-list>';
     icon = host.querySelector(".icon");
     globalThis.attachToDOM(host);
   });
@@ -24,6 +24,37 @@ describe("completion theme ownership", () => {
   afterEach(() => {
     host.remove();
     stylesheet.dispose();
+  });
+
+  it("limits the table layout and arrow highlight to actual completion rows", () => {
+    const overlay = document.createElement("lumine-overlay");
+    overlay.className = "autocomplete";
+    overlay.style.cssText =
+      "--overlay-background-color: rgb(10,20,30); --background-color-selected: rgb(60,70,80)";
+    const popup = host.firstElementChild;
+    const row = popup.querySelector("li");
+    popup.insertAdjacentHTML(
+      "beforeend",
+      '<div class="suggestion-description"><ol class="list-group"><li class="selected">Note</li></ol></div>',
+    );
+    overlay.append(popup);
+    host.append(overlay);
+    assert.equal(getComputedStyle(row).display, "table-row");
+    assert.equal(getComputedStyle(row, "::after").content, "none");
+    assert.notEqual(
+      getComputedStyle(popup.querySelector(".suggestion-description li")).display,
+      "table-row",
+    );
+    for (const [position, edge] of [
+      ["below", "borderBottomColor"],
+      ["above", "borderTopColor"],
+    ]) {
+      overlay.dataset.overlayPosition = position;
+      assert.equal(getComputedStyle(overlay, "::after")[edge], "rgb(10, 20, 30)");
+      row.classList.add("selected");
+      assert.equal(getComputedStyle(overlay, "::after")[edge], "rgb(60, 70, 80)");
+      row.classList.remove("selected");
+    }
   });
 
   it("moves the arrow without passing the changing offsets to every suggestion", () => {

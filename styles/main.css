@@ -140,12 +140,20 @@ lumine-overlay.autocomplete[data-overlay-position="above"] {
 /* The pointer meets the popup exactly where its first row is, so when that
    row is the selected one it takes the selection's colour and the two read as
    one shape. Flipped above the line it meets the last row instead. */
-lumine-overlay.autocomplete:has(ol.list-group li:first-child.selected)::after {
+lumine-overlay.autocomplete:has(
+    > autocomplete-suggestion-list
+      > .suggestion-list-scroller
+      > ol.list-group
+      > li:first-child.selected
+  )::after {
   border-bottom-color: var(--background-color-selected);
 }
 
 lumine-overlay.autocomplete[data-overlay-position="above"]:has(
-    ol.list-group li:last-child.selected
+    > autocomplete-suggestion-list
+      > .suggestion-list-scroller
+      > ol.list-group
+      > li:last-child.selected
   )::after {
   border-top-color: var(--background-color-selected);
 }
@@ -266,25 +274,22 @@ autocomplete-suggestion-list.select-list.popover-list {
     opacity: 0;
   }
 
-  ol.list-group {
+  > .suggestion-list-scroller > ol.list-group {
     margin-top: 0;
     display: table;
     width: 100%;
 
-    li {
+    > li {
       display: table-row;
+      /* Completion rows share a table. Let its cells set the height without
+         the generic listbox's per-row pixel rounding or a clearfix cell. */
+      height: auto;
       color: var(--text-color);
       line-height: var(--autocomplete-row-line-height);
 
       > span {
         display: table-cell;
         vertical-align: middle;
-      }
-
-      &:after {
-        clear: both;
-        display: block;
-        content: " ";
       }
 
       &.selected {
