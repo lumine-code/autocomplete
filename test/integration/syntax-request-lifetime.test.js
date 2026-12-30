@@ -265,6 +265,134 @@ describe("Autocomplete syntax request lifetime", () => {
     assert.ok(requests.every(({ signal }) => signal.aborted));
   });
 
+  async function changingWords(t, suffix = "") {
+    await useWorker(t);
+    if (suffix) {
+      editor.setText("c" + suffix);
+      editor.setCursorBufferPosition([0, 1]);
+      await editor.whenGrammarSettled();
+    }
+    const calls = [];
+    provider.getSuggestions = ({ prefix, scopeDescriptor }) => {
+      calls.push({ prefix, scopeDescriptor });
+      return [{ text: prefix + "Option" + calls.length }];
+    };
+    const read = t.mock.method(editor, "getScopeDescriptorsForBufferPositions");
+    const find = t.mock.method(manager, "findSuggestions");
+    await manager.activateSuggestionList(editor, true);
+    assert.equal(manager.suggestionList.getSelectedItem().text, "cOption1");
+    // The provider promises can settle before the model publishes its rows.
+    return { calls, read, published: () => find.mock.calls.at(-1).result };
+  }
+
+  it("reuses exact syntax on Backspace but obtains fresh words and edits", async (t) => {
+    const { calls, read, published } = await changingWords(t);
+    const list = manager.suggestionList;
+    const initial = list.getSelectedItem();
+    const overlay = list.overlayDecoration;
+    for (const letter of ["o", "n"]) {
+      await typeText(editor, letter);
+      await published();
+    }
+    assert.equal(read.mock.callCount(), 3);
+    for (const prefix of ["co", "c"]) {
+      await deleteText(editor);
+      await published();
+      assert.equal(calls.at(-1).prefix, prefix);
+      assert.ok(
+        calls.at(-1).scopeDescriptor === calls[prefix.length - 1].scopeDescriptor,
+        "same syntax",
+      );
+      assert.equal(list.getSelectedItem().text, prefix + "Option" + calls.length);
+      assert.ok(list.overlayDecoration === overlay, "keep the popup mounted");
+    }
+    assert.equal(read.mock.callCount(), 3);
+    assert.equal(calls.length, 5);
+    assert.equal(await manager.confirm(initial), false);
+    assert.equal(await manager.confirm(list.getSelectedItem()), true);
+    assert.equal(editor.getText(), "cOption5");
+    editor.undo();
+    assert.equal(editor.getText(), "c");
+  });
+
+  it("tracks inverses across a cancelled scope without inventing its answer", async (t) => {
+    const { calls, read, published } = await changingWords(t);
+    const pending = Promise.withResolvers();
+    read.mock.mockImplementationOnce(() => pending.promise);
+    try {
+      await typeText(editor, "o");
+      await typeText(editor, "n");
+      await published();
+      await deleteText(editor);
+      await published();
+      assert.equal(read.mock.callCount(), 4, "the cancelled co request has no saved scope");
+      await deleteText(editor);
+      await published();
+      assert.equal(read.mock.callCount(), 4, "c was measured before both insertions");
+      assert.deepEqual(
+        calls.map(({ prefix }) => prefix),
+        ["c", "con", "co", "c"],
+      );
+    } finally {
+      pending.resolve(null);
+    }
+  });
+
+  it("can cancel a restored scope before it requests any words", async (t) => {
+    const { calls, read, published } = await changingWords(t);
+    await typeText(editor, "o");
+    await published();
+    const subscription = editor.onDidSettleTextInput(() => manager.cancelSuggestions());
+    try {
+      await deleteText(editor);
+      await published();
+      assert.equal(read.mock.callCount(), 2);
+      assert.equal(calls.length, 2);
+      assert.equal(manager.suggestionList.isActive(), false);
+    } finally {
+      subscription.dispose();
+    }
+  });
+
+  for (const change of ["configuration", "epoch", "forward deletion", "replacement", "close"]) {
+    it(`requires fresh syntax after ${change}`, async (t) => {
+      const { read, published } = await changingWords(t, change === "forward deletion" ? "a" : "");
+      await typeText(editor, "o");
+      await published();
+      if (change === "configuration")
+        lumine.config.set("autocomplete.similarSuggestionRemoval", "none");
+      if (change === "epoch") {
+        const worker = editor.getBuffer().getLanguageMode();
+        const previous = worker.getSyntaxRequestEpoch();
+        t.mock.method(worker, "getSyntaxRequestEpoch", () => previous + "-changed");
+      }
+      if (change === "forward deletion") {
+        await deleteText(editor, "delete");
+        await published();
+        await deleteText(editor);
+      } else if (change === "replacement") {
+        await editor.dispatchTextInput({ kind: "insert", text: "a" }, () => {
+          editor.setSelectedBufferRange([
+            [0, 1],
+            [0, 2],
+          ]);
+          editor.insertText("a");
+        });
+        await published();
+        await deleteText(editor);
+      } else {
+        if (change === "close") {
+          manager.cancelSuggestions();
+          await manager.activateSuggestionList(editor, true);
+        }
+        await deleteText(editor);
+      }
+      await published();
+      assert.equal(editor.getText(), "c");
+      assert.equal(read.mock.callCount(), ["configuration", "epoch"].includes(change) ? 3 : 4);
+    });
+  }
+
   it("uses the displayed type for a buffer word without another worker round trip", async (t) => {
     await useWorker(t);
     registration.dispose();

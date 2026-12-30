@@ -11,6 +11,7 @@ describe("the autocomplete manager bootstrap", () => {
   it("registers synchronously and loads completion work outside the first request", async () => {
     const isolatedModule = { exports: {} };
     const commands = [];
+    const configListeners = new Set();
     let runtimeLoads = 0;
     let receiver;
     class ProviderManager {
@@ -75,6 +76,10 @@ describe("the autocomplete manager bootstrap", () => {
         lumine: {
           grammars: { nullGrammar: { scopeName: "text.plain.null-grammar" } },
           config: {
+            onDidChangeConfiguration(callback) {
+              configListeners.add(callback);
+              return new Disposable(() => configListeners.delete(callback));
+            },
             observe(key, callback) {
               callback(key === "autocomplete.suppressActivationForEditorClasses" ? [] : false);
               return new Disposable();
@@ -105,6 +110,7 @@ describe("the autocomplete manager bootstrap", () => {
     assert.equal(runtimeLoads, 0);
     manager.didChangeBuffer({ origin: "reload" });
     manager.dispose();
+    assert.equal(configListeners.size, 0);
     assert.equal(runtimeLoads, 0);
     manager = new isolatedModule.exports();
     manager.initialize();
@@ -135,5 +141,6 @@ describe("the autocomplete manager bootstrap", () => {
     const suggestion = { text: "value" };
     assert.deepEqual(unboundMerge([null, [suggestion], []]), [suggestion]);
     manager.dispose();
+    assert.equal(configListeners.size, 0);
   });
 });

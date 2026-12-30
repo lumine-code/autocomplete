@@ -643,6 +643,48 @@ describe("Autocomplete popup layout", () => {
     assert.equal(view.selectedLi.querySelector(".left-label").textContent, "");
   });
 
+  it("refits the overlay when a cached label moves the word column without resizing", async (t) => {
+    const words = (label) =>
+      Array.from({ length: 12 }, (_, index) => ({
+        text: "key" + index,
+        replacementPrefix: "k",
+        leftLabel: index === 11 ? label : undefined,
+      }));
+    show(words());
+    await frames(6);
+    const initial = geometry();
+    const first = view.selectedLi;
+    const overlay = view.element.closest("lumine-overlay");
+    const read = t.mock.method(view, "readUIPropsFromDOM");
+    const refit = t.mock.method(list, "refitOverlay");
+    const refresh = async (label) => {
+      list.changeItems(words(label));
+      await frames();
+      const current = geometry();
+      assert.equal(current.width, initial.width);
+      assert.equal(current.height, initial.height);
+      assert.ok(current.left >= -1, "keep the popup inside the window");
+      assert.equal(
+        overlay.style.getPropertyValue("--overlay-margin-left"),
+        view.element.style.marginLeft,
+      );
+      assert.ok(view.selectedLi === first, "retain the selected row");
+      assert.equal(editorView.getInputElement().getAttribute("aria-activedescendant"), first.id);
+      return current;
+    };
+
+    const margin = view.element.style.marginLeft;
+    const labelled = await refresh("module");
+    assert.notEqual(view.element.style.marginLeft, margin);
+    assert.deepEqual(await refresh(), initial);
+    assert.equal(view.element.style.marginLeft, margin);
+    assert.deepEqual(await refresh("module"), labelled);
+    assert.equal(read.mock.callCount(), 1);
+    assert.equal(refit.mock.callCount(), 3);
+    await refresh("module");
+    assert.equal(refit.mock.callCount(), 3, "skip a refresh with unchanged alignment");
+  });
+
   it("keeps a scrolled viewport when new results fall beyond the cap", async (t) => {
     lumine.config.set("autocomplete.maxSuggestions", 40);
     const items = suggestions(50).map(Object.freeze);
