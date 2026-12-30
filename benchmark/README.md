@@ -73,3 +73,28 @@ For buffer words, visible updates rose from 28 to 178 while typing and from 31 t
 Across the warm bursts the callback interval was 6.07 / 6.12 / 12.17 ms before and 6.07 / 6.12 / 18.24 ms after. Estimated missed callbacks rose from 7 to 11. These measurements show a gain in highlighting existing words, with no clear gain in editor layout or frame cadence.
 
 A separate `--geometry --intervals 12 --order py,ipy,js` pass found up to 31 px of sideways movement for buffer words before the change. The icon now uses the editor's displayed syntax when available. The left edge, width and word column stayed fixed across all 317 sampled buffer frames. Across 1,305 candidate frames including the changing, large and delayed lists, the checks found no blanks, anchor jumps or incorrect selection or documentation. Changing labels widened the list by up to 58 px on both revisions.
+
+## Reversing word edits, 30 December 2026
+
+Autocomplete keeps up to 32 individual word insertions while the list is open. An exact reversal can reuse the syntax scope previously returned for that document and caret. Every provider request still uses the current revision. A cancelled lookup leaves a gap in the history and returning to that step requires the worker.
+
+Both variants used Core `0fb01d9059`, Autocomplete `011f94b` and the same installed dependencies. The candidate added only the patch from `746d154`, excluding the parallel provider filtering change in `5bbbb0f`. The two fresh windows used the same Windows setup and 253 packages as above. The idle interval was 6.07 ms. Run `--modes short,buffer,closed --order js,py,ipy,js --intervals 12,8,20` with each revision. Discard both halves of a comparison when another test or benchmark runs during either sample.
+
+The initial baseline-first pass retained 62 of 72 burst pairs. Its warm median for changing labels on Backspace fell from 163.57 to 25.14 ms, but independent computations made the CPU load very different. Sampled processes used a median of 15.95 logical processors during baseline input and 6.15 during candidate input. Treat that pass separately.
+
+The table uses the reverse order at lower load (4.48 and 3.86 logical processors respectively). This retained 64 of 72 pairs. The first JavaScript visit accounted for 14 pairs, with first-key editor times of 34.63 and 33.04 ms. The remaining 50 pairs cover 1,200 keys per revision. Values are **median / p95 / maximum** in milliseconds.
+
+| Provider    | Input     | Keys | Editor before       | Editor after        | Visible completion before | Visible completion after |
+| ----------- | --------- | ---: | ------------------- | ------------------- | ------------------------- | ------------------------ |
+| 12 changing | Type      |  192 | 4.91 / 8.19 / 11.55 | 5.07 / 8.75 / 11.74 | 52.30 / 239.18 / 344.46   | 46.76 / 187.18 / 218.61  |
+| 12 changing | Backspace |  192 | 5.70 / 8.48 / 9.21  | 5.38 / 8.13 / 10.78 | 82.39 / 293.48 / 337.14   | 25.22 / 152.42 / 183.04  |
+| Buffer word | Type      |  216 | 4.99 / 7.63 / 12.21 | 5.10 / 7.74 / 9.62  | 8.81 / 11.66 / 18.21      | 8.93 / 11.81 / 13.99     |
+| Buffer word | Backspace |  216 | 5.01 / 7.39 / 8.43  | 5.08 / 7.77 / 8.63  | 9.18 / 11.92 / 14.96      | 8.76 / 11.73 / 14.68     |
+| Closed      | Type      |  192 | 4.66 / 7.25 / 8.56  | 5.17 / 7.91 / 14.00 | —                         | —                        |
+| Closed      | Backspace |  192 | 4.48 / 7.05 / 7.68  | 4.77 / 7.47 / 8.78  | —                         | —                        |
+
+For changing labels during Backspace, visible updates rose from 49 to 83. Median time from the final key to a settled result fell from 27.28 to 9.04 ms. The effect depended on typing speed. With 8 ms between keys, both revisions showed just three updates over three warm bursts. At 12 ms the count rose from 3 to 21, and at 20 ms from 43 to 59. In a separate diagnostic pass over 120 deletions, exact caret queries fell from 120 to 96 for changing labels and from 120 to 93 for buffer words.
+
+Across all warm bursts the callback interval changed from 6.07 / 6.11 / 24.27 ms to 6.07 / 6.11 / 18.19 ms. Estimated missed callbacks rose from 36 to 43. The closed-list median editor time increased by 0.51 ms while typing and 0.29 ms on Backspace.
+
+A separate `--geometry --intervals 12 --order py,ipy,js --modes short,buffer,large,delayed` pass covered 1,271 candidate frames. No sampled frame had a blank list, displaced anchor, incorrect selection or missing documentation. The word column stayed fixed. Changing labels widened the list by up to 58 px on both revisions. A run that lost focus was discarded and repeated.
