@@ -98,3 +98,33 @@ For changing labels during Backspace, visible updates rose from 49 to 83. Median
 Across all warm bursts the callback interval changed from 6.07 / 6.11 / 24.27 ms to 6.07 / 6.11 / 18.19 ms. Estimated missed callbacks rose from 36 to 43. The closed-list median editor time increased by 0.51 ms while typing and 0.29 ms on Backspace.
 
 A separate `--geometry --intervals 12 --order py,ipy,js --modes short,buffer,large,delayed` pass covered 1,271 candidate frames. No sampled frame had a blank list, displaced anchor, incorrect selection or missing documentation. The word column stayed fixed. Changing labels widened the list by up to 58 px on both revisions. A run that lost focus was discarded and repeated.
+
+## Closed input and missed frames, 30 December 2026
+
+The earlier closed-list slowdown did not repeat consistently. With the new changes, median typing latency increased by 0.14 ms in one comparison and decreased by 0.05 ms in the other. The pooled Backspace median stayed at 4.66 ms. The two comparisons also differed in the number of missed animation callbacks. The count went from 18 to 21 in the first and from 19 to 11 in the second.
+
+Both versions used Core `d8e96ba1ce`, Autocomplete `d1d08f8` and the same installed dependencies. The candidate added only the changes from `9f79157` to that baseline. Parallel popup styling and member preview changes were excluded. The setup was Windows x64, Electron 45.8.2, 253 active packages, One Day themes, 525 × 1276 CSS pixels, scale 1, soft wrap and worker syntax. Each focused window measured a 6.07 ms idle interval.
+
+1. Run the baseline then the candidate with `--order js,py,ipy,js --modes short,buffer,closed --intervals 12,8,20`.
+2. Run the candidate then the baseline with `--order py,ipy,js,py --modes closed,buffer,short --intervals 12,8,20`.
+
+The workspace benchmark lock excluded participating test suites. A separate process monitor checked for other test and benchmark runners before and during each pair. Three attempts lost focus and were discarded. All 144 pairs in the completed comparisons passed the monitor and focus checks. Sampled process CPU use during warm input was similar, with medians of 4.09 and 4.11 logical processors.
+
+The first visit in each window accounted for 36 bursts per revision. Those visits had 16 and 14 estimated missed callbacks and maximum gaps of 30.34 and 30.32 ms respectively. The table covers the other 108 bursts, or 2,592 keys per revision. Each row represents 432 keys. Editor times are **median / p95 / maximum** in milliseconds. The final column counts estimated missed callbacks before and after the patch.
+
+| Provider    | Input     | Editor before       | Editor after        | Missed before → after |
+| ----------- | --------- | ------------------- | ------------------- | --------------------: |
+| Closed      | Type      | 4.59 / 7.38 / 13.08 | 4.65 / 7.33 / 13.24 |                 2 → 2 |
+| Closed      | Backspace | 4.66 / 7.38 / 9.03  | 4.66 / 7.19 / 8.25  |                 2 → 0 |
+| Buffer word | Type      | 4.78 / 7.58 / 10.46 | 4.82 / 7.53 / 10.33 |                 3 → 2 |
+| Buffer word | Backspace | 4.79 / 7.48 / 8.83  | 4.88 / 7.56 / 9.18  |                 6 → 6 |
+| 12 changing | Type      | 4.67 / 7.54 / 10.11 | 4.60 / 7.31 / 15.72 |                3 → 11 |
+| 12 changing | Backspace | 5.17 / 8.04 / 20.29 | 5.13 / 7.70 / 8.88  |               21 → 11 |
+
+Warm frame intervals were 6.07 / 6.11 / 24.31 ms before and 6.07 / 6.11 / 24.27 ms after. Estimated misses fell from 37 to 32 (0.66% to 0.57%). The largest remaining variation involved changing labels. At 8 ms between deletions, misses fell from 18 to 5. During typing, 8 of the candidate's 11 misses came from two bursts at 12 ms. Four fell in the first interval overlapping input. The first visible completion took 38.47 / 169.26 / 219.38 ms before and 38.78 / 159.06 / 209.35 ms after while typing. The corresponding Backspace times were 23.53 / 138.69 / 182.54 and 22.39 / 117.73 / 185.24 ms.
+
+A separate instrumented pass used 12 and 20 ms intervals. Across 144 typed characters with the list closed, commit-character checks and reads of each of the two settings for activation delay and commit characters fell from 144 to zero. The test provider excluded lower priorities and returned no results. Sorting and duplicate removal each fell from 82 calls to zero. Automatic requests and cancellation notifications remained enabled.
+
+Chromium tracing and package timing probes ran separately from the table. Of the candidate's 27 traced gaps longer than 1.5 idle intervals, 19 did not overlap row rendering or the popup's DOM measurement method. The longest gap (24.28 ms) overlapped 17.46 ms of major garbage collection. Only two gaps overlapped a recorded collection. The trace cannot assign all missed callbacks to a single cause or measure physical display latency.
+
+The separate geometry check used `--order py,ipy,js --intervals 12 --modes short,buffer,large,delayed,closed --geometry`. No sampled frame showed an unexpected list, blank popup, displaced anchor, incorrect selection or missing documentation across 1,277 open and 304 closed candidate frames. The word column stayed fixed. Changing labels widened the popup by up to 58 px on both revisions.
