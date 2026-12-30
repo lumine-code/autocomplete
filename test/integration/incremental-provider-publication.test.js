@@ -125,6 +125,106 @@ describe("Incremental completion provider publication", () => {
     assert.equal(editor.getText(), "al");
   });
 
+  it("keeps a member's preselection and code block while waiting for the same session", async (t) => {
+    // Let the browser render the preview before the replacement arrives.
+    lumine.views.readDocument.mock?.restore();
+    lumine.views.updateDocument.mock?.restore();
+    editor.getElement().setUpdatedSynchronously(false);
+    const reply = deferred();
+    const session = {};
+    const details = t.mock.fn((item) => ({
+      ...item,
+      descriptionMarkdown: "Member documentation.\n\n```js\nalpine()\n```",
+      descriptionMoreURL: item.url,
+    }));
+    const rows = (url) => [
+      { text: "alpha", sortText: "1", _lspSession: session },
+      {
+        text: "alpine",
+        sortText: "2",
+        preselect: true,
+        _lspSession: session,
+        url,
+      },
+    ];
+    provider(
+      ({ prefix, refineSuggestions }) => {
+        if (prefix === "a") return rows("https://example.com/old");
+        refineSuggestions((item) => item._lspSession === session);
+        return reply.promise;
+      },
+      { filterSuggestions: true, getSuggestionDetailsOnSelect: details },
+    );
+    await request();
+    const list = manager.suggestionList;
+    const view = list.suggestionListElement;
+    const code = () => view.descriptionContent.querySelector("lumine-text-editor");
+    await globalThis.waitForFrames(
+      () => code()?.isConnected && !view.element.hasAttribute("data-render-pending"),
+      { description: "first rendered member documentation" },
+    );
+    const original = code();
+    assert.equal(list.getSelectedItem().text, "alpine");
+    assert.equal(manager.descriptionLink(editor)?.href, "https://example.com/old");
+    details.mock.resetCalls();
+    t.mock.method(manager, "requestNewSuggestions", () => {});
+    require("../../spec/editor-input").typeText(editor, "l");
+    const pending = request(false, "al");
+    await globalThis.waitForFrames(
+      () => view.selectedLi?.querySelector(".character-match")?.textContent === "al",
+      { description: "preview of the longer prefix" },
+    );
+    for (let frame = 0; frame < 2; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      assert.equal(list.getSelectedItem().text, "alpine");
+      assert.equal(list.getSelectedItem().descriptionMoreURL, undefined);
+      assert.ok(code() === original && original.isConnected, "preserve the member code block");
+      assert.ok(!manager.descriptionLink(editor), "the previous member link must stay inactive");
+      assert.equal(view.descriptionContainer.inert, true);
+      assert.equal(details.mock.callCount(), 0);
+    }
+
+    reply.resolve(rows("https://example.com/new"));
+    await pending;
+    await globalThis.waitForFrames(
+      () => manager.descriptionLink(editor)?.href === "https://example.com/new",
+      { description: "fresh member link" },
+    );
+    assert.equal(list.getSelectedItem().text, "alpine");
+    assert.equal(details.mock.callCount(), 1);
+    assert.ok(code() === original && original.isConnected, "reuse the unchanged documentation");
+  });
+
+  for (const reason of ["withdrawal", "failure"]) {
+    it(`retires a preview on provider ${reason} without waiting for a sibling`, async (t) => {
+      const sibling = deferred();
+      provider(({ prefix }) => (prefix === "a" ? [] : sibling.promise));
+      const { list, reply, result, inserted } = await beginRefinement(t);
+      const choice = list.getSelectedItem();
+      assert.equal(choice.replacementPrefix, "al");
+      const settled = t.mock.fn();
+      const confirmation = manager.confirm(choice).then(settled);
+      const report = t.mock.method(console, "error", () => {});
+      const error = new Error("Member request failed");
+      if (reason === "failure") reply.reject(error);
+      else reply.resolve([]);
+      await globalThis.flushMicrotasks(24);
+      assert.equal(settled.mock.callCount(), 1);
+      await confirmation;
+      globalThis.assertCalledWith(settled, false);
+      assert.equal(list.getSelectedItem(), undefined);
+      assert.equal(editor.getText(), "al");
+      assert.equal(inserted.mock.callCount(), 0);
+
+      sibling.resolve([{ text: "aloe" }]);
+      await result;
+      assert.equal(list.isActive(), true);
+      assert.equal(list.getSelectedItem().text, "aloe");
+      if (reason === "failure")
+        globalThis.assertCalledWith(report, "Unable to read completion provider", error);
+    });
+  }
+
   for (const reason of [
     "cancel",
     "move",
