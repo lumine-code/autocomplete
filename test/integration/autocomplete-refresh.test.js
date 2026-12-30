@@ -423,6 +423,33 @@ describe("Autocomplete documentation during refresh", () => {
       }
     });
 
+    it("shows informational results without a timer and keeps the side when docs arrive", async () => {
+      await placeCaret();
+      const getSuggestions = provider.getSuggestions;
+      provider.getSuggestions = (options) =>
+        getSuggestions(options).map((item) => ({ ...item, detailsAreInformational: true }));
+      const popup = manager.suggestionList.suggestionListElement;
+      const defer = popup.deferInitialPresentation;
+      const timers = [];
+      mock.method(popup, "deferInitialPresentation", function () {
+        defer.call(this);
+        timers.push(this.initialPresentationTimeout);
+      });
+      const sampling = samplePresentation();
+      try {
+        await beginTyping();
+        await frames(6);
+        assert.ok(timers.length && timers.every((timer) => timer == null));
+        assert.ok(sampling.entries.length > 1, "show the list before documentation resolves");
+        await finishDetails(0, { descriptionMarkdown: documentation });
+        await frames(3);
+        for (const entry of sampling.entries) assert.equal(entry.side, "above");
+        assert.ok(view.descriptionContent.textContent.includes("Unit documentation."));
+      } finally {
+        sampling.stop();
+      }
+    });
+
     it("does not paint a below-cursor popup before quick documentation moves it above", async () => {
       await placeCaret();
       const popup = manager.suggestionList.suggestionListElement;

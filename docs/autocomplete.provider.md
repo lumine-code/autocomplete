@@ -96,8 +96,9 @@ type Suggestion = {
 
   /**
    * Set on an individual result when its insertion is final and resolving
-   * details can only change its presentation. Confirmation can then cancel
-   * the pending lookup and insert immediately. Leave unset if resolution
+   * details can only change its presentation. Autocomplete can show the
+   * list before documentation arrives and cancel the lookup on confirmation
+   * to insert immediately. Leave unset if resolution
    * can change text, ranges, snippets, imports or post-insertion actions.
    */
   detailsAreInformational?: boolean;
@@ -372,6 +373,25 @@ type ServiceProvider = {
    * starting, say — can expose it as a getter.
    */
   triggerCharacters?: Set<string>;
+
+  /**
+   * Optional synchronous preview for an open list of plain words while
+   * Autocomplete waits for the current syntax scope. Requires filterSuggestions.
+   * Use only a verified local result. Return null if the context has changed,
+   * the prefix is ambiguous or the original list cannot be refined safely.
+   * `previous` is the provider's selected source, possibly from an earlier
+   * preview. The prefix uses its original word boundary until syntax settles.
+   *
+   * Return at most 256 display candidates. Autocomplete ranks these words
+   * without invoking detail or insertion callbacks. Confirmation waits for
+   * a unique matching item from getSuggestions for which owns returns true.
+   */
+  getSuggestionPreview?(meta: {
+    editor: TextEditor;
+    bufferPosition: Point;
+    prefix: string;
+    previous: Suggestion;
+  }): { items: Suggestion[]; owns: (source: Suggestion) => boolean } | null;
 
   /**
    * Retrieves suggestions for a given editor at a given point. Can consult
