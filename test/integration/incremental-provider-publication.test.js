@@ -269,6 +269,73 @@ describe("Incremental completion provider publication", () => {
     });
   }
 
+  it("reverses a preview on Backspace and confirms only the new server result", async (t) => {
+    const { typeText, deleteText } = require("../../spec/editor-input");
+    const extended = deferred();
+    const shortened = deferred();
+    const inserted = t.mock.fn();
+    let turn = 0;
+    provider(
+      ({ refineSuggestions }) => {
+        if (turn++ === 0) return [{ text: "alpha" }, { text: "axe" }];
+        refineSuggestions(() => true);
+        return turn === 2 ? extended.promise : shortened.promise;
+      },
+      { filterSuggestions: true, onDidInsertSuggestion: inserted },
+    );
+    await request();
+    t.mock.method(manager, "requestNewSuggestions", () => {});
+    const list = manager.suggestionList;
+    const view = list.suggestionListElement;
+    const first = view.selectedLi;
+    typeText(editor, "l");
+    const pending = request(false, "al");
+    await globalThis.flushMicrotasks(8);
+    assert.equal(first.querySelector(".character-match").textContent, "al");
+    deleteText(editor);
+    const refresh = request(false, "a");
+    await globalThis.flushMicrotasks(8);
+    assert.ok(view.selectedLi === first, "retain the same option through reversal");
+    assert.equal(first.querySelector(".character-match").textContent, "a");
+    assert.equal(list.items.length, 1);
+    const confirmation = manager.confirm(list.getSelectedItem());
+    extended.resolve([{ text: "alpha", version: 1 }]);
+    await pending;
+    assert.equal(editor.getText(), "a");
+    shortened.resolve([{ text: "axe" }, { text: "alpha", version: 2 }]);
+    await refresh;
+    assert.equal(await confirmation, true);
+    assert.equal(editor.getText(), "alpha");
+    assert.equal(inserted.mock.calls[0].arguments[0].suggestion.version, 2);
+    editor.undo();
+    assert.equal(editor.getText(), "a");
+  });
+
+  it("does not preview a shorter prefix at a different word start", async (t) => {
+    const { typeText } = require("../../spec/editor-input");
+    const reply = deferred();
+    let initial = true;
+    provider(
+      ({ refineSuggestions }) => {
+        if (initial) return [{ text: "alpha" }];
+        refineSuggestions(() => true);
+        return reply.promise;
+      },
+      { filterSuggestions: true },
+    );
+    typeText(editor, "l");
+    await request(false, "al");
+    initial = false;
+    t.mock.method(manager, "requestNewSuggestions", () => {});
+    typeText(editor, "a");
+    const pending = request(false, "a");
+    await globalThis.flushMicrotasks(8);
+    assert.equal(manager.suggestionList.getSelectedItem().replacementPrefix, "al");
+    reply.resolve([{ text: "another" }]);
+    await pending;
+    assert.equal(manager.suggestionList.getSelectedItem().text, "another");
+  });
+
   it("keeps a confirmed preview while a different provider publishes first", async (t) => {
     const other = deferred();
     provider(({ prefix }) => (prefix === "a" ? [] : other.promise), { suggestionPriority: 20 });

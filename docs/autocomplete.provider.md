@@ -400,8 +400,10 @@ type ServiceProvider = {
      */
     publishSuggestions(suggestions: Suggestion[]): void;
     /**
-     * While refreshing an incomplete result, narrow an open list of plain
-     * words to the extended prefix. The predicate must identify suggestions
+     * While refreshing an incomplete result, update an open list of plain
+     * words as the prefix grows or shrinks. After Backspace the preview uses
+     * only the visible candidates until fresh results restore further matches.
+     * The predicate must identify suggestions
      * from the same source in both the previous list and its replacement.
      * This optional preview requires filterSuggestions. It never authorizes
      * an edit. Confirmation waits for a unique matching word in the next
