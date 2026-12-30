@@ -94,6 +94,14 @@ type Suggestion = {
   /** Stable identity within this provider's request. Optional. Reuse it for the same item in cumulative updates. */
   id?: string | number;
 
+  /**
+   * Set on an individual result when its insertion is final and resolving
+   * details can only change its presentation. Confirmation can then cancel
+   * the pending lookup and insert immediately. Leave unset if resolution
+   * can change text, ranges, snippets, imports or post-insertion actions.
+   */
+  detailsAreInformational?: boolean;
+
   // A suggestion can be inserted one of several ways: as plain text, as a
   // snippet, or as a `TextEdit`. One of these three properties is therefore
   // required; the others are optional.

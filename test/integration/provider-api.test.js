@@ -300,6 +300,67 @@ describe("Provider API", () => {
         assert.equal(autocompleteManager.suggestionList.items[0].provider, testProvider);
       });
 
+      async function showPendingWord(t, onAbort) {
+        const reply = Promise.withResolvers();
+        const inserted = t.mock.fn();
+        let signal;
+        testProvider = {
+          scopeSelector: ".source.js",
+          inclusionPriority: 10,
+          excludeLowerPriority: true,
+          getSuggestions: () => [{ text: "sqrt", detailsAreInformational: true }],
+          getSuggestionDetailsOnSelect(_item, options) {
+            signal = options.signal;
+            if (onAbort) signal.addEventListener("abort", onAbort, { once: true });
+            return reply.promise;
+          },
+          onDidInsertSuggestion: inserted,
+        };
+        registration = lumine.packages.serviceHub.provide(
+          "autocomplete.provider",
+          "1.0.0",
+          testProvider,
+        );
+        editor.setText("const root = math.sqr");
+        editor.moveToBottom();
+        await autocompleteManager.activateSuggestionList(editor, true);
+        const item = autocompleteManager.suggestionList.getSelectedItem();
+        assert.equal(item?.text, "sqrt");
+        assert.equal(signal.aborted, false);
+        return { item, reply, signal, inserted };
+      }
+
+      it("confirms a word immediately and retires its pending documentation", async (t) => {
+        const { item, reply, signal, inserted } = await showPendingWord(t);
+        const wait = t.mock.method(autocompleteManager, "awaitDetails");
+        const details = autocompleteManager.pendingDetails.get(item);
+        const confirmed = autocompleteManager.confirm(item);
+        assert.equal(wait.mock.callCount(), 0);
+        assert.equal(signal.aborted, true);
+        assert.equal(await confirmed, true);
+        assert.equal(editor.getText(), "const root = math.sqrt");
+        assert.equal(inserted.mock.callCount(), 1);
+        editor.undo();
+        assert.equal(editor.getText(), "const root = math.sqr");
+        reply.resolve({ description: "Late documentation" });
+        await details;
+        assert.equal(autocompleteManager.suggestionList.isActive(), false);
+        assert.equal(editor.getText(), "const root = math.sqr");
+        assert.equal(inserted.mock.callCount(), 1);
+      });
+
+      it("rechecks the editor when cancelling documentation changes the source", async (t) => {
+        const { item, reply, signal, inserted } = await showPendingWord(t, () => {
+          editor.setText("let replacement");
+        });
+        const confirmed = autocompleteManager.confirm(item);
+        assert.equal(signal.aborted, true);
+        reply.resolve({ description: "Late documentation" });
+        assert.equal(await confirmed, false);
+        assert.equal(editor.getText(), "let replacement");
+        assert.equal(inserted.mock.callCount(), 0);
+      });
+
       it("waits for an in-flight detail request before inserting", async () => {
         let releaseDetail;
         const detailArrived = new Promise((resolve) => {
@@ -331,11 +392,15 @@ describe("Provider API", () => {
         await waitForAutocomplete(editor);
 
         // Confirm while the detail is still pending, then let it land.
+        const before = editor.getText();
         const confirmed = autocompleteManager.confirm(autocompleteManager.suggestionList.items[0]);
+        assert.equal(editor.getText(), before);
         releaseDetail();
-        await confirmed;
-
-        assert.ok(editor.getText().includes("// imported"));
+        assert.equal(await confirmed, true);
+        assert.equal(editor.lineTextForBufferRow(0), "// imported");
+        assert.ok(editor.lineTextForBufferRow(editor.getLastBufferRow()).startsWith("ohai"));
+        editor.undo();
+        assert.equal(editor.getText(), before);
       });
 
       it("inserts without the detail when the provider is too slow", async () => {
