@@ -212,6 +212,116 @@ describe("Autocomplete syntax request lifetime", () => {
     assert.equal(editor.getText(), "co");
   });
 
+  it("narrows past an obsolete snippet and accepts a verified word without redrawing it", async (t) => {
+    const snippets = {
+      scopeSelector: "*",
+      inclusionPriority: 10,
+      suggestionPriority: 0,
+      filterSuggestions: true,
+      getSuggestions: t.mock.fn(() => [{ text: "cd", type: "snippet" }]),
+    };
+    const lease = manager.providerManager.registerProvider(snippets);
+    try {
+      const { list, reads, fresh, view } = await mixedList(t);
+      assert.equal(list.items.length, 4);
+      const overlay = list.overlayDecoration;
+      await typeText(editor, "o");
+      assert.equal(list.getSelectedItem().replacementPrefix, "co");
+      assert.equal(view.selectedLi.querySelector(".character-match").textContent, "co");
+      assert.ok(overlay === list.overlayDecoration, "retain the same overlay");
+      assert.equal(snippets.getSuggestions.mock.callCount(), 1);
+      const pending = manager.confirm(list.getSelectedItem());
+      const finished = manager.currentSuggestionsPromise;
+      const render = t.mock.method(manager, "showSuggestionList");
+      const details = (provider.getSuggestionDetailsOnSelect = t.mock.fn());
+      reads[0].resolve([editor.getRootScopeDescriptor()]);
+      await globalThis.flushMicrotasks(12);
+      assert.equal(snippets.getSuggestions.mock.callCount(), 2);
+      assert.equal(editor.getText(), "co");
+      fresh.resolve([{ text: "console", fresh: true, detailsAreInformational: true }]);
+      await finished;
+      assert.equal(await pending, true);
+      assert.equal(render.mock.callCount(), 0);
+      assert.equal(details.mock.callCount(), 0);
+      assert.equal(provider.onDidInsertSuggestion.mock.callCount(), 1);
+      assert.equal(list.isActive(), false);
+      assert.equal(editor.getText(), "console");
+      editor.undo();
+      assert.equal(editor.getText(), "co");
+    } finally {
+      lease.dispose();
+    }
+  });
+
+  it("publishes the new rows when selection moves during the final ownership check", async (t) => {
+    const { list, reads, fresh, preview } = await mixedList(t);
+    const rows = [{ text: "console" }, { text: "cost" }];
+    let move = true;
+    preview.mock.mockImplementation(() => ({
+      items: rows,
+      owns(source) {
+        if (move) {
+          move = false;
+          queueMicrotask(() => list.setSelectedIndex(1));
+        }
+        return source.fresh;
+      },
+    }));
+    await typeText(editor, "o");
+    const pending = manager.confirm(list.getSelectedItem());
+    const finished = manager.currentSuggestionsPromise;
+    reads[0].resolve([editor.getRootScopeDescriptor()]);
+    fresh.resolve(rows.map((item) => ({ ...item, fresh: true, detailsAreInformational: true })));
+    await finished;
+    assert.equal(await pending, false);
+    assert.equal(editor.getText(), "co");
+    assert.equal(list.getSelectedItem().text, "cost");
+    assert.equal(list.getSelectedItem().fresh, true);
+    assert.equal(await manager.confirm(list.getSelectedItem()), true);
+    assert.equal(editor.getText(), "cost");
+  });
+
+  for (const [kind, filterSuggestions, item] of [
+    ["matching word", true, { text: "color" }],
+    ["matching filter text", true, { text: "cd", filterText: "copy" }],
+    [
+      "custom range",
+      true,
+      {
+        text: "cd",
+        ranges: [
+          [
+            [0, 0],
+            [0, 1],
+          ],
+        ],
+      },
+    ],
+    ["unfiltered answer", false, { text: "cd" }],
+  ]) {
+    it(`keeps another provider's ${kind} while syntax is pending`, async (t) => {
+      const lease = manager.providerManager.registerProvider({
+        scopeSelector: "*",
+        inclusionPriority: 10,
+        suggestionPriority: 0,
+        filterSuggestions,
+        getSuggestions: () => [item],
+      });
+      try {
+        const { list, reads, preview } = await mixedList(t);
+        assert.equal(list.items.length, 4);
+        const items = list.items;
+        await typeText(editor, "o");
+        assert.equal(preview.mock.callCount(), 0);
+        assert.ok(items === list.items, "the other result can still apply");
+        reads[0].resolve(null);
+        await manager.currentSuggestionsPromise;
+      } finally {
+        lease.dispose();
+      }
+    });
+  }
+
   it("keeps other servers' results when the provider combines two sessions", async (t) => {
     const { list, reads, preview } = await mixedList(t, [
       { text: "cap", _lspSession: {} },
