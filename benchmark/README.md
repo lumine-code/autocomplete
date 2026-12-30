@@ -160,3 +160,41 @@ Across all warm cases, the first 60 ms still accounted for 12 misses on each ver
 A separate instrumented pass measured one column fit in each of six dynamic openings on both versions. During typing, median row rendering fell from 0.41 to 0.31 ms and p95 from 0.72 to 0.48 ms over 52 and 69 renders respectively. No popup rows were rendered during closed input.
 
 The separate geometry pass used `--immediate --geometry --order py,ipy,js --intervals 12 --modes short,buffer,large,delayed,closed`. Idle intervals changed during the baseline geometry run and ranged from 10.38 to 11.41 ms in the candidate window. These runs only check geometry. Across 734 open and 169 closed candidate frames there were no unexpected openings, blanks, anchor jumps, wrong selections or missing descriptions. The changing labels widened the list by up to 58 CSS pixels. The word column moved by at most 0.03125 CSS pixels.
+
+## First 60 ms and closed-list Backspace, 30 December 2026
+
+With `--immediate`, use `earlyMissed` to count estimated missing callbacks due in the first 60 ms after the first trusted keydown. The driver uses the idle interval to place each missed callback relative to `firstFrameOffsetMs`, the timestamp of the first frame in the measured interval minus keydown time. The previous `earlyGaps` array still contains whole intervals touching the window. A gap crossing the boundary can include missed callbacks outside it. These are animation callbacks, not physical presentation timestamps.
+
+`pendingAtStart` records whether a scope or provider request was pending when the observer was armed. A request can settle between this sample and the first key. In a separate diagnostic run, five of nine closed deletion bursts on each version had an outstanding request at setup. At the first keydown it was still pending in zero baseline bursts and one candidate burst.
+
+The Windows comparison used Core `5d900606a3` and Autocomplete `6cab359` versus `778e9b6`, with the same driver, dependencies and 253 active packages. All timed windows used 12,000 rows, worker syntax, soft wrap, One Day themes, a 525 × 1276 CSS pixel viewport, scale 1, Node 24.24.0 and Electron 45.8.2. Idle callbacks were about 6.07 ms apart. Run each comparison in two fresh focused profiles with `--immediate`.
+
+| Run | First version | Order         | Intervals (ms) | Modes        | Early misses before → after | All misses before → after |
+| --- | ------------- | ------------- | -------------- | ------------ | --------------------------: | ------------------------: |
+| 1   | Baseline      | js,py,ipy,js  | 12,8,20        | short,closed |                      19 → 6 |                   57 → 18 |
+| 2   | Candidate     | py,ipy,js,py  | 12,8,20        | closed,short |                       8 → 5 |                   17 → 11 |
+| 3   | Candidate     | ipy,js,py,ipy | 8,20,12        | short,closed |                       5 → 6 |                   13 → 10 |
+| 4   | Baseline      | js,ipy,py,js  | 20,12,8        | closed,short |                       7 → 5 |                   10 → 16 |
+
+The workspace lock excluded participating test runners. A process monitor excluded both versions of each typing and deletion pair that overlapped independent tests or benchmarks. That left 188 of 192 matched bursts. The tables use the 140 warm bursts (3,360 keys per version). The 48 first-visit bursts had 37 versus 36 early misses, 62 versus 46 total misses and maximum gaps of 60.65 versus 48.52 ms.
+
+Editor timings below give **median / p95 / maximum** in ms for 840 keys per row and version.
+
+| List        | Input     | Editor before       | Editor after        | Early misses | All misses |
+| ----------- | --------- | ------------------- | ------------------- | -----------: | ---------: |
+| 12 changing | Type      | 4.71 / 7.51 / 13.41 | 4.66 / 7.34 / 8.94  |      25 → 10 |    40 → 21 |
+| 12 changing | Backspace | 5.40 / 8.16 / 14.60 | 5.14 / 7.94 / 10.53 |       12 → 9 |    51 → 22 |
+| Closed      | Type      | 4.77 / 7.48 / 9.34  | 4.64 / 7.27 / 10.06 |        1 → 2 |      1 → 3 |
+| Closed      | Backspace | 4.78 / 7.50 / 11.05 | 4.66 / 7.38 / 10.55 |        1 → 1 |      5 → 9 |
+
+The candidate had 22 early misses versus 39 and 55 total misses versus 97. The median and p95 frame intervals held at 6.07 and 6.11 ms. Run 1 contributed most of the difference. Across runs 2–4 the counts were 20 → 16 early and 40 → 37 overall. Excluding pairs with sampled CPU use over seven logical processors during either burst or in the next 1.25 seconds left 134 warm bursts with 38 → 21 early misses and 94 → 53 overall.
+
+For closed Backspace the median varied by run. It changed from 5.30 to 4.75, 4.71 to 4.71, 4.47 to 4.75 and 4.74 to 4.54 ms. Restricting the comparison to the 26 bursts with the same initial pending state gave 4.69 → 4.72 ms at the median and 7.46 → 7.41 ms at p95. The small differences do not establish a consistent latency change.
+
+One 36.38 ms IPython gap accounted for five of the candidate's nine closed Backspace misses. It started at 48.48 ms. Only the estimated callback at 54.55 ms fell in the first 60 ms. The longest baseline gap in this case was 12.18 ms. Separate Chromium traces cannot identify the cause of the timed outlier.
+
+A separate closed-list repeat used 12 ms intervals, JavaScript followed by IPython, and ten typing and deletion pairs per file in each fresh profile. Two comparisons in opposite orders gave 480 deletions per language and version. IPython missed no callbacks on either version. Its median moved from 4.38 to 4.33 ms and p95 from 7.06 to 7.09 ms. The longest candidate gap was 6.15 ms. The JavaScript median moved from 4.66 to 4.76 ms and p95 from 7.40 to 7.43 ms, with three versus one missed callbacks.
+
+In the instrumented pass, closed Backspace entered popup input processing and queried inline availability 216 times each before the patch and zero times during the candidate bursts. Both versions notified observers of cancellations. Median inline scheduling time dropped from 0.05 to 0.01 ms. No popup rows were rendered during closed input.
+
+The separate `--geometry --immediate --order py,ipy,js --intervals 12 --modes short,buffer,large,delayed,closed` pass found no unexpected openings, blanks, anchor jumps, wrong selections or missing descriptions across 1,286 open and 298 closed candidate frames. Changing labels widened the list by up to 58 CSS pixels. The word column moved by at most 0.11 CSS pixels on both versions.

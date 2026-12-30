@@ -171,6 +171,8 @@ async function install(home, file, scope, rows, typed, geometry, immediate) {
     );
   }
   async function begin(deleting) {
+    const manager = pkg.mainModule.autocompleteManager;
+    const pendingAtStart = !!(manager.suggestionAbortController || manager.suggestionRequest);
     const startColumn = column + (deleting ? typed.length : 0);
     const original = editor.lineTextForBufferRow(row);
     const inputs = [],
@@ -294,7 +296,6 @@ async function install(home, file, scope, rows, typed, geometry, immediate) {
       await until(() => layouts.length === typed.length, "Missing layout for final key");
       // The visible prefix can precede both syntax and provider results.
       // Wait independently for the current model before reversing input.
-      const manager = pkg.mainModule.autocompleteManager;
       if (active())
         await until(
           () =>
@@ -322,8 +323,10 @@ async function install(home, file, scope, rows, typed, geometry, immediate) {
       );
       const gaps = [];
       const earlyGaps = [];
+      let firstFrameOffsetMs;
       for (let i = 1; i < frames.length; i++)
         if (frames[i] >= inputs[0] && frames[i - 1] <= layouts.at(-1)) {
+          firstFrameOffsetMs ??= frames[i - 1] - inputs[0];
           const gap = frames[i] - frames[i - 1];
           gaps.push(gap);
           if (immediate && frames[i - 1] < inputs[0] + 60) earlyGaps.push(gap);
@@ -332,6 +335,7 @@ async function install(home, file, scope, rows, typed, geometry, immediate) {
         op: deleting ? "backspace" : "typing",
         mode,
         calls,
+        pendingAtStart,
         settled,
         layoutUpdates,
         popupUpdates,
@@ -349,6 +353,7 @@ async function install(home, file, scope, rows, typed, geometry, immediate) {
         popup: presented.map((t, i) => t - inputs[i]),
         ...(immediate && {
           earlyGaps,
+          firstFrameOffsetMs,
           openingMs: deleting || !active() ? null : opening.ready - opening.start,
           readyToKeyMs: deleting ? null : inputs[0] - opening.ready,
         }),
@@ -425,6 +430,23 @@ async function play(client, deleting, interval, immediate) {
   } finally {
     if (deleting) await key("keyUp", back);
   }
+}
+
+// A long interval can straddle keydown or the end of the first 60 ms.
+// Locate each estimated missing callback relative to the first key.
+function countEarlyMisses(gaps, firstFrameOffsetMs, cadence) {
+  if (!(cadence > 0) || !Number.isFinite(cadence)) throw Error("Invalid callback cadence");
+  let start = firstFrameOffsetMs;
+  let missed = 0;
+  for (const gap of gaps) {
+    const steps = Math.round(gap / cadence);
+    for (let i = 1; i < steps; i++) {
+      const expected = start + i * cadence;
+      if (expected >= 0 && expected < 60) missed++;
+    }
+    start += gap;
+  }
+  return missed;
 }
 
 async function main() {
@@ -518,6 +540,12 @@ async function main() {
                 (sum, gap) => sum + Math.max(0, Math.round(gap / meta.cadence) - 1),
                 0,
               );
+              if (values.immediate)
+                result.earlyMissed = countEarlyMisses(
+                  result.earlyGaps,
+                  result.firstFrameOffsetMs,
+                  meta.cadence,
+                );
               const { location, ...settings } = meta;
               if (
                 fs.realpathSync.native(location) !==
@@ -539,7 +567,10 @@ async function main() {
     client.close();
   }
 }
-main().catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (require.main === module)
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+
+module.exports = { countEarlyMisses };
