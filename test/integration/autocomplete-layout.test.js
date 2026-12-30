@@ -519,6 +519,71 @@ describe("Autocomplete popup layout", () => {
     assert.equal(view.selectedLi.querySelector(".word").textContent, widest.displayText);
   });
 
+  it("reads the word offset early only when the minimum width settles its position", async (t) => {
+    show(suggestions(3));
+    await frames(6);
+    const fit = t.mock.method(view, "updateUIForChangedProps");
+    for (const count of [31, 2, 20]) {
+      const words = Array.from({ length: count }, (_, i) => ({
+        text: "key" + i,
+        type: "function",
+        replacementPrefix: "k",
+      }));
+      if (count > 10) words.at(-1).text += "_long".repeat(count);
+      fit.mock.resetCalls();
+      list.changeItems(words);
+      await frames();
+      const word = view.selectedLi.querySelector(".word-container");
+      assert.equal(fit.mock.callCount(), 1);
+      const offset = fit.mock.calls[0].arguments[0].marginLeft;
+      if (count === 2) assert.equal(offset, -word.offsetLeft);
+      else if (view.uiProps.width > 320) assert.equal(offset, undefined);
+      assert.equal(view.uiProps.marginLeft, -word.offsetLeft);
+      assert.ok(Math.abs(view.ol.getBoundingClientRect().width - view.scroller.clientWidth) <= 1);
+      assert.ok(view.scroller.scrollWidth <= view.scroller.clientWidth + 1);
+    }
+  });
+
+  it("filters a plain minimum-width list through the overflow boundary without a new fit", async (t) => {
+    const words = Array.from({ length: 68 }, (_, index) => ({
+      text: index === 67 ? "keyword" : "key" + index,
+      type: "function",
+      replacementPrefix: "k",
+    }));
+    show(words);
+    await frames(6);
+    const before = geometry();
+    const first = view.selectedLi;
+    const port = view.scroller;
+    const height = port.scrollHeight;
+    const read = t.mock.method(view, "readUIPropsFromDOM");
+    const size = t.mock.method(view, "renderSizingRow");
+    const update = async (rows, prefix) => {
+      list.changeItems(rows.map((item) => ({ ...item, replacementPrefix: prefix })));
+      await frames(3);
+      assert.ok(view.selectedLi === first, "retain the selected row");
+      assert.equal(first.querySelector(".word").textContent, rows[0].text);
+      assert.equal(first.querySelector(".character-match").textContent, prefix);
+      assert.equal(first.getAttribute("aria-setsize"), String(rows.length));
+      assert.equal(editorView.getInputElement().getAttribute("aria-activedescendant"), first.id);
+      assert.equal(geometry().width, before.width);
+      assert.equal(geometry().word, before.word);
+    };
+    await update(words.slice(-2), "ke");
+    assert.equal(view.ol.children.length, 2);
+    assert.equal(port.scrollHeight, port.clientHeight);
+    await update(words.slice(-1), "keyw");
+    await update(words, "k");
+    assert.equal(read.mock.callCount(), 0);
+    assert.equal(size.mock.callCount(), 0);
+    assert.equal(port.scrollHeight, height);
+    assert.deepEqual(geometry(), before);
+    list.changeItems([{ ...words[0], leftLabel: "module" }]);
+    await frames();
+    assert.equal(read.mock.callCount(), 1);
+    assert.equal(first.querySelector(".left-label").textContent, "module");
+  });
+
   it("keeps the measured word offset when filtering removes shorter rows", async (t) => {
     const items = suggestions(6);
     items[0].text = "keyword_with_the_longest_name";
