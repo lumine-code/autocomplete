@@ -13,12 +13,18 @@ const suffix = "abcdefgh".repeat(3);
 const scopes = { js: "source.js", py: "source.python", ipy: "source.python.ipy" };
 const modes = ["closed", "short", "large", "delayed"];
 
-function fixture(ext, rows) {
-  return Array.from({ length: rows / 4 }, (_, i) =>
+function fixture(ext, rows, bufferWords) {
+  const blocks = Array.from({ length: rows / 4 }, (_, i) =>
     ext === "js"
       ? `function compute${i}(x) {\n  const scale = Math.abs(x * 2);\n  return scale / ${i + 1};\n}`
       : `def compute_${i}(x):\n    scale = abs(x * 2)\n    return scale / ${i + 1}\n`,
-  ).join("\n");
+  );
+  if (bufferWords) {
+    // Leave the measured line intact and put a real buffer word next to it.
+    const previous = rows / 8 - 1;
+    blocks[previous] = blocks[previous].replace(/compute_?\d+/, "scale" + suffix + "Option0");
+  }
+  return blocks.join("\n");
 }
 
 // Serialized into the isolated renderer. Keep setup and geometry checks
@@ -94,9 +100,14 @@ async function install(home, file, scope, rows, typed, geometry) {
       inclusionPriority: 100000,
       excludeLowerPriority: true,
       filterSuggestions: mode === "delayed",
-      getSuggestions({ prefix, signal, refineSuggestions, activatedManually }) {
+      getSuggestions(options) {
         calls++;
         if (!active()) return [];
+        if (mode === "buffer")
+          return pkg.mainModule.autocompleteManager.providerManager.defaultProvider.getSuggestions(
+            options,
+          );
+        const { prefix, signal, refineSuggestions, activatedManually } = options;
         if (mode !== "delayed" || activatedManually) return makeItems(prefix);
         // Model an incomplete word response with a 50 ms server round trip.
         refineSuggestions((item) => item._lspSession === session);
@@ -420,7 +431,7 @@ async function main() {
     rows < 480 ||
     rows > 200000 ||
     order.some((ext) => !Object.hasOwn(scopes, ext)) ||
-    trials.some((mode) => !modes.includes(mode)) ||
+    trials.some((mode) => mode !== "buffer" && !modes.includes(mode)) ||
     intervals.some((i) => !Number.isInteger(i) || i < 1 || i > 1000)
   )
     throw Error("Check --home, --port, --rows, --order, --modes and --intervals");
@@ -439,7 +450,7 @@ async function main() {
     await client.send("Performance.enable");
     for (const ext of order) {
       const file = path.join(home, "typing-" + randomUUID() + "." + ext);
-      fs.writeFileSync(file, fixture(ext, rows), { flag: "wx" });
+      fs.writeFileSync(file, fixture(ext, rows, trials.includes("buffer")), { flag: "wx" });
       try {
         const meta = await client.evaluate(
           "(" +
