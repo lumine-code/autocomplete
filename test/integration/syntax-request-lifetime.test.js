@@ -424,6 +424,28 @@ describe("Autocomplete syntax request lifetime", () => {
     return { calls, read, published: () => find.mock.calls.at(-1).result };
   }
 
+  it("starts syntax history on the first visible answer after an empty result", async (t) => {
+    await useWorker(t);
+    const history = require("../../lib/word-scope-history");
+    const record = t.mock.method(history, "record");
+    const read = t.mock.method(editor, "getScopeDescriptorsForBufferPositions");
+    const find = t.mock.method(manager, "findSuggestions");
+    provider.getSuggestions = ({ prefix }) => (prefix === "co" ? [] : [{ text: prefix + "Item" }]);
+    lumine.config.set("autocomplete.enableAutoActivation", true);
+    for (const letter of ["o", "n", "s"]) {
+      await typeText(editor, letter);
+      await find.mock.calls.at(-1).result;
+      if (letter === "o") {
+        assert.equal(manager.suggestionList.isActive(), false);
+        assert.equal(record.mock.callCount(), 0);
+      }
+    }
+    await deleteText(editor);
+    await find.mock.calls.at(-1).result;
+    assert.equal(manager.suggestionList.getSelectedItem().text, "conItem");
+    assert.equal(read.mock.callCount(), 3);
+  });
+
   it("reuses exact syntax on Backspace but obtains fresh words and edits", async (t) => {
     const { calls, read, published } = await changingWords(t);
     const list = manager.suggestionList;
@@ -452,6 +474,26 @@ describe("Autocomplete syntax request lifetime", () => {
     assert.equal(editor.getText(), "cOption5");
     editor.undo();
     assert.equal(editor.getText(), "c");
+  });
+
+  it("does not restore the opening scope across a configuration change while the provider waits", async (t) => {
+    await useWorker(t);
+    const read = t.mock.method(editor, "getScopeDescriptorsForBufferPositions");
+    const find = t.mock.method(manager, "findSuggestions");
+    const opening = manager.activateSuggestionList(editor, true);
+    await globalThis.waitForFrames(() => !!release, {
+      description: "provider waiting for its first result",
+    });
+    lumine.config.set("autocomplete.similarSuggestionRemoval", "none");
+    release([{ text: "console" }]);
+    await opening;
+    assert.ok(manager.suggestionList.isActive(), "show the current answer");
+    provider.getSuggestions = () => [{ text: "console" }];
+    await typeText(editor, "o");
+    await find.mock.calls.at(-1).result;
+    await deleteText(editor);
+    await find.mock.calls.at(-1).result;
+    assert.equal(read.mock.callCount(), 3);
   });
 
   it("tracks inverses across a cancelled scope without inventing its answer", async (t) => {
@@ -710,14 +752,17 @@ describe("Autocomplete syntax request lifetime", () => {
   });
 
   it("owns a rejected commit-character task dispatched by settled input", async () => {
+    lumine.config.set("autocomplete.commitCharacters", true);
+    const opening = suggestions();
+    release([{ text: "console", commitCharacters: ["("] }]);
+    await opening;
+    assert.ok(manager.suggestionList.isActive(), "commit characters need a visible suggestion");
     const error = new Error("Snippet preparation failed");
     const rejected = Promise.reject(error);
     // Keep the baseline run observable without letting its unowned rejection
     // abort the suite before the missing event-boundary handler is asserted.
     void rejected.catch(() => {});
     mock.method(console, "error", () => {});
-    const suggestionForCommitCharacterResult = { text: "console" };
-    mock.method(manager, "suggestionForCommitCharacter", () => suggestionForCommitCharacterResult);
     mock.method(manager, "confirmWithCommitCharacter", () => rejected);
     await typeText(editor, "(");
     await Promise.resolve();

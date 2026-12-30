@@ -39,6 +39,36 @@ describe("Provider Manager", () => {
     providerManager = null;
   });
 
+  it("ranks only eligible providers and keeps trigger snapshots independent of registration changes", (t) => {
+    const labels = ["workspace-center"];
+    const low = { scopeSelector: "*", getSuggestions: () => [] };
+    const high = {
+      ...low,
+      inclusionPriority: 3,
+      excludeLowerPriority: true,
+      triggerCharacters: new Set(["."]),
+    };
+    const first = providerManager.registerProvider(low);
+    const second = providerManager.registerProvider(high);
+    const ranked = t.mock.method(providerManager.metadataForProvider(low), "getSpecificity");
+    try {
+      const selected = providerManager.applicableProviders(labels, "*");
+      assert.ok(selected.length === 1 && selected[0] === high, "only the higher priority provider");
+      assert.equal(ranked.mock.callCount(), 0);
+      const snapshot = providerManager.getProvidersForLabels(labels);
+      second.dispose();
+      assert.ok(
+        snapshot.some(({ provider }) => provider === high),
+        "stable registration snapshot",
+      );
+      assert.equal(providerManager.hasTriggerCharacter(labels, "."), false);
+      assert.ok(providerManager.applicableProviders(labels, "*").includes(low));
+    } finally {
+      second.dispose();
+      first.dispose();
+    }
+  });
+
   describe("when no providers have been registered, and enableBuiltinProvider is true", () => {
     beforeEach(() => lumine.config.set("autocomplete.enableBuiltinProvider", true));
 

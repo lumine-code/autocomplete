@@ -149,6 +149,29 @@ describe("Autocomplete Manager deleting a prefix", () => {
     expectClosed();
   });
 
+  it("keeps closed input out of commit and deduplication work while reporting cancellations", async (t) => {
+    provider.getSuggestions = () => [];
+    const commit = t.mock.method(manager, "suggestionForCommitCharacter");
+    const deduplicate = t.mock.method(manager, "removeRedundantSuggestions");
+    const list = manager.suggestionList;
+    await type("k");
+    await type("e");
+    const empty = list.displayedItems;
+    const changes = [];
+    const subscription = list.onDidChangeItems((items) => changes.push(items));
+    try {
+      await deleteText(editor);
+      await deleteText(editor);
+      assert.deepEqual(changes, [null, null]);
+      assert.ok(list.displayedItems === empty, "reuse the empty list");
+      assert.equal(commit.mock.callCount(), 0);
+      assert.equal(deduplicate.mock.callCount(), 0);
+      expectClosed();
+    } finally {
+      subscription.dispose();
+    }
+  });
+
   it("retires an outstanding request on a closed-list deletion without probing the prefix", async (t) => {
     const gate = Promise.withResolvers();
     let signal;
