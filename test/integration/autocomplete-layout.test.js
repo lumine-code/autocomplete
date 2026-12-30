@@ -411,6 +411,44 @@ describe("Autocomplete popup layout", () => {
     assert.equal(view.ol.lastChild.offsetHeight, view.ol.firstChild.offsetHeight);
   });
 
+  it("measures mounted rows once per opening and fits the first new answer", async (t) => {
+    view = list.suggestionListElement;
+    const fit = t.mock.method(view, "updateUIForChangedProps");
+    const words = (prefix) =>
+      Array.from({ length: 12 }, (_, index) => ({
+        type: "variable",
+        text: prefix + "Option" + index,
+        replacementPrefix: prefix,
+      }));
+    for (let pass = 0; pass < 2; pass++) {
+      fit.mock.resetCalls();
+      show(words("k"));
+      await globalThis.waitForFrames(
+        () => view.element.isConnected && !view.element.hasAttribute("data-render-pending"),
+        { description: "first visible answer on open " + pass },
+      );
+      const first = view.selectedLi;
+      const before = geometry();
+      assert.equal(fit.mock.callCount(), 1, "one fit before the first edit");
+      list.changeItems(words("ke"));
+      await frames(3);
+      assert.ok(view.selectedLi === first, "retain the selected row on the first refresh");
+      assert.equal(view.selectedLi.querySelector(".word").textContent, "keOption0");
+      assert.equal(view.selectedLi.querySelector(".character-match").textContent, "ke");
+      assert.equal(editorView.getInputElement().getAttribute("aria-activedescendant"), first.id);
+      assert.equal(fit.mock.callCount(), 2, "one fit for the replacement labels");
+      assert.deepEqual(geometry(), before);
+      assert.ok(first.querySelector(".word-container").style.width, "the first row sizes the list");
+      for (const row of Array.from(view.ol.children).slice(1)) {
+        for (const cell of row.children) {
+          assert.equal(cell.style.width, "", "a pooled cell must not retain an old width");
+        }
+      }
+      manager.cancelSuggestions();
+      await frames(2);
+    }
+  });
+
   it("keeps the first overflowing popup the same width when refreshed and reopened", async () => {
     const items = suggestions(11);
     items[10].text = "keyword_with_a_sufficiently_wide_name";

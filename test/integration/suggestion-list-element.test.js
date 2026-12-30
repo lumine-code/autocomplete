@@ -120,6 +120,24 @@ describe("Suggestion List Element", () => {
       assert.equal(icon().textContent, "f");
     });
 
+    it("updates the original cells even when provider markup repeats their classes", () => {
+      const item = {
+        text: "read",
+        displayTextDetail: "(file)",
+        iconHTML: '<b class="word">icon</b>',
+        leftLabelHTML: '<i class="word-detail">module</i><b class="right-label">name</b>',
+        rightLabel: "source",
+      };
+      const row = suggestionListElement.renderItem(item);
+      suggestionListElement.renderItem({ ...item, text: "readFile", rightLabel: "local" });
+      assert.equal(row.querySelector(".icon-container b").textContent, "icon");
+      assert.equal(row.querySelector(".left-label i").textContent, "module");
+      assert.equal(row.querySelector(".left-label b").textContent, "name");
+      assert.equal(row.querySelector(".word-container .word").textContent, "readFile");
+      assert.equal(row.querySelector(".word-container .word-detail").textContent, "(file)");
+      assert.equal(row.querySelector(":scope > .right-label").textContent, "local");
+    });
+
     it("renders the label detail after the word", () => {
       suggestionListElement.renderItem({ text: "readFile", displayTextDetail: "(path: string)" });
       const container = suggestionListElement.selectedLi.querySelector(".word-container");
