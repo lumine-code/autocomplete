@@ -1,5 +1,7 @@
 # Autocomplete input measurements
 
+The [30 December audit](audit-2026-12-30.md) covers cancellation, streamed documentation, real language servers and a comparison with Autocomplete and IDE disabled.
+
 Use the [development window setup](https://github.com/lumine-code/lumine/blob/master/docs/editor-interactions.md) with a fresh profile and the development package links. From the workspace root, set `LUMINE_RESOURCE_PATH` to the editor checkout, keep `LUMINE_DEV_MODE=1` and unset `CI`. Keep the window focused and close it with `drive.js quit` after both runs.
 
 ```powershell
