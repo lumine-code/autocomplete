@@ -128,3 +128,35 @@ A separate instrumented pass used 12 and 20 ms intervals. Across 144 typed chara
 Chromium tracing and package timing probes ran separately from the table. Of the candidate's 27 traced gaps longer than 1.5 idle intervals, 19 did not overlap row rendering or the popup's DOM measurement method. The longest gap (24.28 ms) overlapped 17.46 ms of major garbage collection. Only two gaps overlapped a recorded collection. The trace cannot assign all missed callbacks to a single cause or measure physical display latency.
 
 The separate geometry check used `--order py,ipy,js --intervals 12 --modes short,buffer,large,delayed,closed --geometry`. No sampled frame showed an unexpected list, blank popup, displaced anchor, incorrect selection or missing documentation across 1,277 open and 304 closed candidate frames. The word column stayed fixed. Changing labels widened the popup by up to 58 px on both revisions.
+
+## Typing as the popup opens, 30 December 2026
+
+Use `--immediate` to arm the input observer in the first animation callback with an attached, ready selection after activation. The driver sends the first letter without the usual settling frames or a separate setup call. With the list closed it uses the next callback as the reference. The Backspace sequence still starts after the typing result settles.
+
+- `openingMs` measures activation to the ready callback. `readyToKeyMs` measures the remaining delay to the first trusted keydown. Neither measures physical presentation.
+- `earlyGaps` contains the intervals overlapping the first 60 ms from keydown, clipped to the same set of intervals as `gaps`. Count missed callbacks with the measured idle cadence as for `gaps`.
+- In this mode only, Chromium's aggregate metrics for typing include preparation and opening. Keep comparisons within the same mode. The per-key timers still start at keydown.
+
+The Windows comparison used Autocomplete `56d8e09` and `4ad8b10` with the same driver, Core `7635cd934a`, Node 24.24.0, Electron 45.8.2, 253 active packages, One Day themes, soft wrap, worker syntax, scale 1 and a 525 × 1276 CSS pixel viewport. Median idle cadence was 6.07 ms. Each focused window used 12,000 rows and `--immediate --intervals 12,8,20`.
+
+1. Baseline then candidate with `--order js,py,ipy,js --modes short,closed`.
+2. Candidate then baseline with `--order py,ipy,js,py --modes closed,short`.
+
+The workspace lock excluded participating test runners. A process monitor also checked for independent tests and benchmarks. Discarding both versions of a typing and deletion pair on any detected overlap left 86 of 96 matched bursts. Independent calculations placed more load on the baseline. Its warm runs had 104 estimated misses versus 35 for the candidate, so the effect of this patch alone is uncertain.
+
+The table uses a lower-load subset. I excluded the entire matched typing and deletion pair if sampled CPU use exceeded nine logical processors during either burst or within 1.25 seconds afterwards. This additional check was applied after observing load spikes. Of 70 retained bursts per version, 16 were first visits and 54 were warm (1,296 keys per version). Each editor timing is **median / p95 / maximum** in ms. The two count columns give before → after.
+
+| List        | Input     | Keys | Editor before       | Editor after        | Missed in first 60 ms | Missed overall |
+| ----------- | --------- | ---: | ------------------- | ------------------- | --------------------: | -------------: |
+| 12 changing | Type      |  288 | 4.80 / 7.64 / 12.41 | 4.72 / 7.26 / 9.94  |                11 → 9 |         22 → 9 |
+| 12 changing | Backspace |  288 | 5.35 / 7.96 / 11.13 | 5.13 / 7.99 / 10.09 |                 0 → 3 |         11 → 8 |
+| Closed      | Type      |  360 | 4.85 / 7.78 / 10.75 | 4.77 / 7.60 / 11.15 |                 1 → 0 |          2 → 1 |
+| Closed      | Backspace |  360 | 4.72 / 7.51 / 10.65 | 4.85 / 7.44 / 8.71  |                 0 → 0 |          2 → 2 |
+
+For the changing list, median opening time moved from 22.87 to 22.66 ms. The first key arrived a median 3.41 and 3.26 ms after readiness. It reached visible editor layout in 5.53 and 5.22 ms, and the first visible matching completion in 21.60 and 21.54 ms. Typing misses fell from 11 to 5 in the first comparison and from 11 to 4 in the second. The first 60 ms accounted for 6 to 5 and 5 to 4 respectively.
+
+Across all warm cases, the first 60 ms still accounted for 12 misses on each version. The total fell from 37 to 20 (15 to 14 and 22 to 6 across the two orders). Frame intervals moved from 6.07 / 6.12 / 18.24 to 6.07 / 6.11 / 12.16 ms. First visits had 25 and 17 misses, with maximum gaps of 42.45 and 42.46 ms. The small sample and residual load differences limit conclusions about the first key.
+
+A separate instrumented pass measured one column fit in each of six dynamic openings on both versions. During typing, median row rendering fell from 0.41 to 0.31 ms and p95 from 0.72 to 0.48 ms over 52 and 69 renders respectively. No popup rows were rendered during closed input.
+
+The separate geometry pass used `--immediate --geometry --order py,ipy,js --intervals 12 --modes short,buffer,large,delayed,closed`. Idle intervals changed during the baseline geometry run and ranged from 10.38 to 11.41 ms in the candidate window. These runs only check geometry. Across 734 open and 169 closed candidate frames there were no unexpected openings, blanks, anchor jumps, wrong selections or missing descriptions. The changing labels widened the list by up to 58 CSS pixels. The word column moved by at most 0.03125 CSS pixels.

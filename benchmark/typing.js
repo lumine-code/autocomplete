@@ -29,7 +29,7 @@ function fixture(ext, rows, bufferWords) {
 
 // Serialized into the isolated renderer. Keep setup and geometry checks
 // outside the timed interval, and leave the production scheduler in charge.
-async function install(home, file, scope, rows, typed, geometry) {
+async function install(home, file, scope, rows, typed, geometry, immediate) {
   const check = (ok, reason) => {
     if (!ok) throw new Error(reason);
   };
@@ -78,6 +78,7 @@ async function install(home, file, scope, rows, typed, geometry) {
     stop = () => {},
     registration,
     finish,
+    opening,
     initial,
     row,
     column;
@@ -140,14 +141,26 @@ async function install(home, file, scope, rows, typed, geometry) {
     editor.scrollToCursorPosition({ mode: "center" });
     await frame();
     await frame();
+    const start = now();
     if (active()) {
       await api.activate(editor);
-      await until(() => list.isActive() && popupReady(), "Popup did not open");
+      if (!immediate) await until(() => list.isActive() && popupReady(), "Popup did not open");
     }
-    await frame();
-    await frame();
+    if (immediate) {
+      const deadline = now() + 5000;
+      let timestamp;
+      do {
+        timestamp = await frame();
+        check(now() < deadline, "Popup did not open");
+      } while (active() && !(list.isActive() && popupReady()));
+      opening = { start, timestamp, ready: now() };
+    } else {
+      await frame();
+      await frame();
+    }
     check(focused(), "Lost focus before " + mode);
     check(list.isActive() === active(), "Unexpected popup state before " + mode);
+    if (immediate) await begin(false);
   }
   function popupReady() {
     const popup = list._suggestionListElement;
@@ -267,7 +280,8 @@ async function install(home, file, scope, rows, typed, geometry) {
     }
     calls = 0;
     window.addEventListener("keydown", keydown, true);
-    raf = requestAnimationFrame(sample);
+    if (immediate && !deleting) sample(opening.timestamp);
+    else raf = requestAnimationFrame(sample);
     stop = () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("keydown", keydown, true);
@@ -307,9 +321,13 @@ async function install(home, file, scope, rows, typed, geometry) {
         "Unexpected final text",
       );
       const gaps = [];
+      const earlyGaps = [];
       for (let i = 1; i < frames.length; i++)
-        if (frames[i] >= inputs[0] && frames[i - 1] <= layouts.at(-1))
-          gaps.push(frames[i] - frames[i - 1]);
+        if (frames[i] >= inputs[0] && frames[i - 1] <= layouts.at(-1)) {
+          const gap = frames[i] - frames[i - 1];
+          gaps.push(gap);
+          if (immediate && frames[i - 1] < inputs[0] + 60) earlyGaps.push(gap);
+        }
       return {
         op: deleting ? "backspace" : "typing",
         mode,
@@ -329,10 +347,15 @@ async function install(home, file, scope, rows, typed, geometry) {
         input: layouts.map((t, i) => t - inputs[i]),
         queue,
         popup: presented.map((t, i) => t - inputs[i]),
+        ...(immediate && {
+          earlyGaps,
+          openingMs: deleting || !active() ? null : opening.ready - opening.start,
+          readyToKeyMs: deleting ? null : inputs[0] - opening.ready,
+        }),
         gaps,
       };
     };
-    await frame();
+    if (!immediate || deleting) await frame();
   }
   window.completionProbe = {
     prepare,
@@ -384,11 +407,11 @@ async function install(home, file, scope, rows, typed, geometry) {
   };
 }
 
-async function play(client, deleting, interval) {
+async function play(client, deleting, interval, immediate) {
   const key = (type, o) => client.send("Input.dispatchKeyEvent", { type, ...o });
   const back = { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 };
   const pending = [...suffix].map(async (text, i) => {
-    await delay(i * interval);
+    if (!immediate || i !== 0) await delay(i * interval);
     if (deleting) return key("rawKeyDown", { ...back, autoRepeat: i > 0 });
     const letter = {
       key: text,
@@ -414,6 +437,7 @@ async function main() {
       intervals: { type: "string", default: "8,12,20" },
       modes: { type: "string", default: modes.join(",") },
       geometry: { type: "boolean", default: false },
+      immediate: { type: "boolean", default: false },
     },
   });
   const port = Number(values.port),
@@ -456,17 +480,29 @@ async function main() {
           "(" +
             install +
             ")(..." +
-            JSON.stringify([home, file, scopes[ext], rows, suffix, values.geometry]) +
+            JSON.stringify([
+              home,
+              file,
+              scopes[ext],
+              rows,
+              suffix,
+              values.geometry,
+              values.immediate,
+            ]) +
             ")",
         );
         for (const interval of intervals)
           for (const mode of trials) {
+            // In immediate mode the renderer arms the input observer in the
+            // ready callback. Avoid two CDP round trips before the first key.
+            const openingMetrics = values.immediate ? await metrics() : null;
             await call("prepare", mode);
             for (const deleting of [false, true]) {
-              await call("begin", deleting);
-              const before = await metrics();
+              const immediate = values.immediate && !deleting;
+              if (!immediate) await call("begin", deleting);
+              const before = immediate ? openingMetrics : await metrics();
               const start = Date.now();
-              await play(client, deleting, interval);
+              await play(client, deleting, interval, immediate);
               const result = await call("finish");
               const end = Date.now();
               const after = await metrics();
