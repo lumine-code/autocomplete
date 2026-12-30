@@ -22,7 +22,7 @@ describe("Autocomplete documentation during refresh", () => {
   };
   const finishDetails = async (index, patch = {}) => {
     const request = details[index];
-    const pending = manager.pendingDetails.get(request.suggestion);
+    const pending = manager.pendingDetails.get(manager.suggestionList.getSelectedItem());
     request.resolve({ ...request.suggestion, ...patch });
     await pending;
     await frames();
@@ -93,6 +93,31 @@ describe("Autocomplete documentation during refresh", () => {
     registration.dispose();
     workspaceElement.style.height = workspaceHeight;
     await frames(2);
+  });
+
+  it("skips obsolete Markdown if typing overtakes the queued detail write", async (t) => {
+    const getSuggestions = provider.getSuggestions;
+    provider.getSuggestions = (options) =>
+      getSuggestions(options).map((item) => ({ ...item, detailsAreInformational: true }));
+    await type("k");
+    const render = t.mock.method(view, "renderMarkdownDescription");
+    const writes = [];
+    const scheduler = t.mock.method(lumine.views, "updateDocument", (fn) => writes.push(fn));
+    const request = details[0];
+    const pending = manager.pendingDetails.get(manager.suggestionList.getSelectedItem());
+    assert.ok(pending, "the displayed item has pending details");
+    request.resolve({ ...request.suggestion, descriptionMarkdown: documentation });
+    await pending;
+    scheduler.mock.restore();
+    assert.ok(writes.length > 0, "detail is queued for presentation");
+    typeText(editor, "N");
+    for (const write of writes) write();
+    assert.equal(render.mock.callCount(), 0);
+    await manager.findSuggestions.mock.calls.at(-1).result;
+    await finishDetails(1, { descriptionMarkdown: "Current member." });
+    assert.equal(render.mock.callCount(), 1);
+    assert.equal(view.descriptionContent.textContent.trim(), "Current member.");
+    assert.equal(view.descriptionContainer.inert, false);
   });
 
   it("keeps the same documentation and overlay geometry while kN details are fetched again", async () => {
@@ -294,6 +319,32 @@ describe("Autocomplete documentation during refresh", () => {
           const text = ["kN", "kPa", "kJ"][index];
           return { ...item, text, textEdit: { ...item.textEdit, newText: text } };
         });
+    });
+
+    it("keeps the previous panel inert through the informational lookup delay", async (t) => {
+      const getSuggestions = provider.getSuggestions;
+      provider.getSuggestions = (options) =>
+        getSuggestions(options).map((item) => ({ ...item, detailsAreInformational: true }));
+      await openDocumentedList({ descriptionMoreURL: "https://example.com/first" });
+      const timers = t.mock.method(view.domWindow, "setTimeout");
+      view.setSelectedIndex(1);
+      const transition = timers.mock.calls.find(
+        ({ result }) => result === view.descriptionTransitionTimeout,
+      );
+      timers.mock.restore();
+      assert.ok(transition, "the old description has a bounded lifetime");
+      const [expire, delay] = transition.arguments;
+      assert.equal(delay, 125);
+      assert.equal(view.descriptionContainer.inert, true);
+      assert.equal(view.descriptionContainer.style.display, "block");
+      const openExternal = t.mock.method(lumine.shell, "openExternal", async () => {});
+      lumine.commands.dispatch(editorView, "autocomplete:navigate-to-description-more-link");
+      assert.equal(openExternal.mock.callCount(), 0);
+      await finishDetails(1, { description: "Second unit." });
+      expire();
+      await frames(2);
+      assert.equal(view.descriptionContent.textContent, "Second unit.");
+      assert.equal(view.descriptionContainer.inert, false);
     });
 
     it("replaces quickly resolved documentation without a collapsed browser frame", async () => {

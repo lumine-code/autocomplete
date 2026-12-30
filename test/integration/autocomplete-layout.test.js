@@ -519,6 +519,26 @@ describe("Autocomplete popup layout", () => {
     assert.equal(view.selectedLi.querySelector(".word").textContent, widest.displayText);
   });
 
+  it("keeps the measured word offset when filtering removes shorter rows", async (t) => {
+    const items = suggestions(6);
+    items[0].text = "keyword_with_the_longest_name";
+    show(items);
+    await frames(6);
+    const before = geometry();
+    const marginLeft = view.uiProps.marginLeft;
+    const fit = t.mock.method(view, "updateUIForChangedProps");
+    list.changeItems(items.slice(0, 2));
+    await frames();
+    assert.equal(view.ol.children.length, 2);
+    assert.equal(fit.mock.calls.at(-1).arguments[0].marginLeft, marginLeft);
+    assert.equal(geometry().word, before.word);
+    assert.ok(geometry().height < before.height);
+    list.changeItems([{ ...items[0], leftLabel: "a considerably wider module name" }]);
+    await frames();
+    assert.equal(fit.mock.calls.at(-1).arguments[0].marginLeft, undefined);
+    assert.notEqual(view.uiProps.marginLeft, marginLeft);
+  });
+
   it("renders the final provider publication once and discards older detail measurements", async (t) => {
     show(suggestions(3));
     await frames(6);
