@@ -92,6 +92,9 @@ describe("typing before completion is prepared", () => {
           if (request === "./suggestion-list")
             return class {
               changeItems() {}
+              isActive() {
+                return false;
+              }
               hide() {}
             };
           if (request === "./completion-runtime") return runtime;
@@ -114,6 +117,20 @@ describe("typing before completion is prepared", () => {
     await Promise.resolve();
     await Promise.resolve();
   };
+
+  it("retires closed Backspace without starting popup preparation", () => {
+    const prepare = mock.method(manager, "prepareCompletion");
+    const capture = mock.method(manager, "captureCompletionContext");
+    const changed = mock.method(manager.suggestionList, "changeItems");
+    manager.autoActivationEnabled = true;
+    manager.backspaceTriggersAutocomplete = false;
+    manager.didSettleTextInput({ kind: "delete", afterRevision: 0 });
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(capture.mock.callCount(), 0);
+    assert.equal(changed.mock.callCount(), 1);
+    assert.equal(changed.mock.calls[0].arguments[0], null);
+    assert.equal(manager.shouldDisplaySuggestions, false);
+  });
 
   it("inserts immediately and processes only the latest typed prefix", async () => {
     editor.insertText("a");

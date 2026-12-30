@@ -152,11 +152,13 @@ describe("Autocomplete Manager deleting a prefix", () => {
   it("keeps closed input out of commit and deduplication work while reporting cancellations", async (t) => {
     provider.getSuggestions = () => [];
     const commit = t.mock.method(manager, "suggestionForCommitCharacter");
+    const popupInput = t.mock.method(manager, "processTextInput");
     const deduplicate = t.mock.method(manager, "removeRedundantSuggestions");
     const list = manager.suggestionList;
     await type("k");
     await type("e");
     const empty = list.displayedItems;
+    popupInput.mock.resetCalls();
     const changes = [];
     const subscription = list.onDidChangeItems((items) => changes.push(items));
     try {
@@ -165,6 +167,7 @@ describe("Autocomplete Manager deleting a prefix", () => {
       assert.deepEqual(changes, [null, null]);
       assert.ok(list.displayedItems === empty, "reuse the empty list");
       assert.equal(commit.mock.callCount(), 0);
+      assert.equal(popupInput.mock.callCount(), 0);
       assert.equal(deduplicate.mock.callCount(), 0);
       expectClosed();
     } finally {

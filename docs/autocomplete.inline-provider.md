@@ -44,6 +44,8 @@ provideInlineCompletion() {
 
 `triggerKind` is `automatic` for settled typing or deletion, or `invoked` for an explicit request. The suggestion list has priority while visible. Autocomplete edits the buffer only when a current preview is accepted. Changes to the source, selection, or focused editor retire the request and dismiss the preview.
 
+Automatic requests check provider availability after 180 ms without input. An open suggestion list suppresses this check. Explicit commands still check availability immediately.
+
 ## Teardown
 
 Observe the request signal and dispose backend subscriptions with the service registration.

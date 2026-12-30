@@ -34,6 +34,69 @@ describe("Inline completion provider ownership", () => {
     editor.destroy();
   });
 
+  function captureAutomaticRequests(t) {
+    const callbacks = [];
+    const schedule = window.setTimeout.bind(window);
+    t.mock.method(window, "setTimeout", (callback, delay, ...args) => {
+      const handle = schedule(callback, delay, ...args);
+      if (delay === 180) {
+        window.clearTimeout(handle);
+        callbacks.push(callback);
+      }
+      return handle;
+    });
+    return callbacks;
+  }
+
+  it("checks automatic availability only after the latest pause and keeps the popup in front", async (t) => {
+    const pending = captureAutomaticRequests(t);
+    const eligible = t.mock.fn(() => false);
+    const provide = t.mock.fn(() => [{ text: "def" }]);
+    inline.register({ canProvideInlineCompletions: eligible, getInlineCompletions: provide });
+    for (let i = 0; i < 24; i++) inline.schedule(editor);
+    assert.equal(eligible.mock.callCount(), 0);
+    assert.equal(pending.length, 24);
+    for (const callback of pending.slice(0, -1)) await callback();
+    assert.equal(eligible.mock.callCount(), 0);
+    await pending.at(-1)();
+    assert.equal(eligible.mock.callCount(), 1);
+    assert.equal(inline.timer, null);
+    assert.equal(provide.mock.callCount(), 0);
+    assert.ok(!inline.runtime, "a disabled backend must not load the inline view");
+
+    eligible.mock.mockImplementation(() => true);
+    inline.schedule(editor);
+    manager.suggestionList.isActive = () => true;
+    await pending.at(-1)();
+    assert.equal(eligible.mock.callCount(), 1);
+    assert.equal(provide.mock.callCount(), 0);
+    manager.suggestionList.isActive = () => false;
+    inline.schedule(editor);
+    await pending.at(-1)();
+    assert.equal(provide.mock.callCount(), 1);
+    assert.equal(provide.mock.calls[0].arguments[0].triggerKind, "automatic");
+    assert.equal(inline.canAccept(editor), true);
+  });
+
+  it("keeps a newer timer scheduled inside an availability check", async (t) => {
+    const pending = captureAutomaticRequests(t);
+    const provide = t.mock.fn(() => []);
+    const eligible = t.mock.fn(() => true);
+    eligible.mock.mockImplementationOnce(() => {
+      inline.schedule(editor);
+      return true;
+    });
+    inline.register({ canProvideInlineCompletions: eligible, getInlineCompletions: provide });
+    inline.schedule(editor);
+    await pending[0]();
+    assert.equal(provide.mock.callCount(), 0);
+    assert.equal(pending.length, 2);
+    assert.ok(inline.timer != null, "keep the replacement timer");
+    await pending[1]();
+    assert.equal(provide.mock.callCount(), 1);
+    assert.equal(inline.timer, null);
+  });
+
   it("publishes only the next ghost when cycling between suggestions", async () => {
     inline.register({ getInlineCompletions: () => [{ text: "first" }, { text: "second" }] });
     assert.equal(await inline.request(editor, "invoked"), true);
