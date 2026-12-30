@@ -253,6 +253,35 @@ describe("Autocomplete syntax request lifetime", () => {
     }
   });
 
+  it("accepts a verified publication while its provider is still streaming", async (t) => {
+    const { list, reads, fresh } = await mixedList(t);
+    const word = { text: "console", fresh: true, detailsAreInformational: true };
+    let signal;
+    provider.getSuggestions = (request) => {
+      signal = request.signal;
+      request.publishSuggestions([word]);
+      return fresh.promise;
+    };
+    await typeText(editor, "o");
+    const render = t.mock.method(manager, "showSuggestionList");
+    const pending = manager.confirm(list.getSelectedItem());
+    const finished = manager.currentSuggestionsPromise;
+    try {
+      reads[0].resolve([editor.getRootScopeDescriptor()]);
+      await globalThis.flushMicrotasks(24);
+      assert.equal(editor.getText(), "console");
+      assert.equal(signal.aborted, true);
+      assert.equal(await pending, true);
+      assert.equal(render.mock.callCount(), 0);
+    } finally {
+      fresh.resolve([{ ...word, text: "cost" }]);
+      await finished;
+    }
+    assert.equal(provider.onDidInsertSuggestion.mock.callCount(), 1);
+    assert.equal(list.isActive(), false);
+    assert.equal(editor.getText(), "console");
+  });
+
   it("publishes the new rows when selection moves during the final ownership check", async (t) => {
     const { list, reads, fresh, preview } = await mixedList(t);
     const rows = [{ text: "console" }, { text: "cost" }];
