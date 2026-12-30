@@ -197,6 +197,61 @@ describe("Inline completion provider ownership", () => {
     assert.equal(fallback.getInlineCompletions.mock.callCount(), 1);
   });
 
+  it("keeps a replacement request started while the old provider is being aborted", async () => {
+    const first = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    let replacement,
+      requested = false;
+    const provide = mock.fn(({ signal }) => {
+      if (requested) return next.promise;
+      requested = true;
+      signal.addEventListener(
+        "abort",
+        () => {
+          replacement = inline.request(editor, "invoked");
+        },
+        { once: true },
+      );
+      return first.promise;
+    });
+    inline.register({ getInlineCompletions: provide });
+    const old = inline.request(editor, "invoked");
+    const superseded = inline.request(editor, "invoked");
+    first.resolve([{ text: "obsolete" }]);
+    next.resolve([{ text: "current" }]);
+    assert.equal(await old, false);
+    assert.equal(await superseded, false);
+    assert.equal(await replacement, true);
+    assert.equal(provide.mock.callCount(), 2);
+    assert.equal(inline.canAccept(editor), true);
+  });
+
+  for (const action of ["cancel", "dispose"]) {
+    it(`does not reopen on provider abort during ${action}`, async () => {
+      const gate = Promise.withResolvers();
+      let nested;
+      const provide = mock.fn(({ signal }) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            nested = inline.request(editor, "invoked");
+          },
+          { once: true },
+        );
+        return gate.promise;
+      });
+      inline.register({ getInlineCompletions: provide });
+      const old = inline.request(editor, "invoked");
+      inline[action]();
+      gate.resolve([{ text: "retired" }]);
+      assert.equal(await old, false);
+      assert.equal(await nested, false);
+      assert.equal(provide.mock.callCount(), 1);
+      assert.equal(inline.hasRequest(editor), false);
+      assert.equal(inline.canAccept(editor), false);
+    });
+  }
+
   it("shares the invalidation subscription until the last owner retires", async () => {
     const gate = Promise.withResolvers();
     const dispose = mock.fn();

@@ -1101,6 +1101,54 @@ describe("Incremental completion provider publication", () => {
     assert.equal(signal.aborted, true);
   });
 
+  it("keeps a newer request started by the previous provider's abort handler", async () => {
+    const old = deferred();
+    let nested;
+    const calls = [];
+    provider(({ signal, prefix }) => {
+      calls.push(prefix);
+      if (prefix !== "a") return [{ text: prefix + "Result" }];
+      signal.addEventListener(
+        "abort",
+        () => {
+          nested = request(false, "newest");
+        },
+        { once: true },
+      );
+      return old.promise;
+    });
+    const initial = request();
+    const superseded = request(false, "older");
+    old.resolve([{ text: "obsolete" }]);
+    await Promise.all([initial, superseded, nested]);
+    assert.deepEqual(calls, ["a", "newest"]);
+    assert.equal(manager.suggestionList.getSelectedItem().text, "newestResult");
+  });
+
+  it("keeps the selection made inside an aborted details lookup", async () => {
+    const calls = [];
+    const list = manager.suggestionList;
+    const gate = deferred();
+    provider(() => [{ text: "alpha" }, { text: "atlas" }, { text: "atom" }], {
+      getSuggestionDetailsOnSelect(item, { signal }) {
+        calls.push(item.text);
+        if (item.text === "alpha") {
+          signal.addEventListener("abort", () => list.setSelectedIndex(2), { once: true });
+        }
+        return gate.promise;
+      },
+    });
+    await request();
+    list.setSelectedIndex(1);
+    assert.equal(list.getSelectedItem().text, "atom");
+    assert.deepEqual(calls, ["alpha", "atom"]);
+    assert.ok(
+      manager.activeSuggestionDetail.item === list.getSelectedItem(),
+      "the latest row owns its details",
+    );
+    gate.resolve(null);
+  });
+
   it("does not show a list cancelled synchronously by an item-change subscriber", async () => {
     const slow = deferred();
     provider(() => slow.promise);

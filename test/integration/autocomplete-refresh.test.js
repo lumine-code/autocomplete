@@ -233,6 +233,35 @@ describe("Autocomplete documentation during refresh", () => {
     assert.equal(view.descriptionContent.childElementCount, 0);
   });
 
+  it("does not transfer documentation to a different id in the same response stream", async () => {
+    const final = Promise.withResolvers();
+    const first = { id: 1, text: "kilogram", type: "variable" };
+    provider.getSuggestions = ({ publishSuggestions }) => {
+      publishSuggestions([first]);
+      return final.promise;
+    };
+    try {
+      typeText(editor, "k");
+      await globalThis.waitForFrames(
+        () => details.length === 1 && manager.suggestionList.isActive(),
+        {
+          description: "initial streamed word",
+        },
+      );
+      view = manager.suggestionList.suggestionListElement;
+      await finishDetails(0, { description: "First object", leftLabel: "first" });
+      assert.equal(view.descriptionContent.textContent, "First object");
+      final.resolve([{ ...first, id: 2 }]);
+      await manager.findSuggestions.mock.calls.at(-1).result;
+      await frames();
+      assert.equal(manager.suggestionList.getSelectedItem().id, 2);
+      assert.equal(view.selectedLi.querySelector(".left-label").textContent, "");
+      assert.equal(view.descriptionContainer.style.display, "none");
+    } finally {
+      final.resolve([]);
+    }
+  });
+
   it("keeps known documentation when a refresh resolve supplies no update", async () => {
     await openDocumentedList();
     await type("N");

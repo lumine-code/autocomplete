@@ -214,6 +214,38 @@ describe("Autocomplete cancellation", () => {
     assert.equal(manager.suggestionList.items, null);
   });
 
+  it("does not overwrite manual activation started by an abort listener", async () => {
+    const activate = () => manager.activateSuggestionList(editor, true);
+    const initial = activate();
+    let newest;
+    requests[0].options.signal.addEventListener(
+      "abort",
+      () => {
+        newest = activate();
+      },
+      { once: true },
+    );
+    const superseded = activate();
+    for (const [index, request] of requests.entries()) {
+      request.resolve([{ text: index === 1 ? "newest" : "obsolete" }]);
+    }
+    await Promise.all([initial, superseded, newest]);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].options.signal.aborted, false);
+    assert.equal(manager.suggestionList.getSelectedItem().text, "newest");
+  });
+
+  it("does not restart a provider during explicit dismissal", async () => {
+    const activate = () => manager.activateSuggestionList(editor, true);
+    const initial = activate();
+    requests[0].options.signal.addEventListener("abort", activate, { once: true });
+    manager.cancelSuggestions();
+    for (const request of requests) request.resolve([{ text: "obsolete" }]);
+    await initial;
+    assert.equal(requests.length, 1);
+    expectClosed();
+  });
+
   it("allows manual activation after cancellation", async () => {
     type("a");
     lumine.commands.dispatch(editorView, "autocomplete:cancel");
