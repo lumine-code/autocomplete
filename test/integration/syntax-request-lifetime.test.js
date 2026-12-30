@@ -1,7 +1,7 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 beforeEach(require("../../spec/spec-helper").prepare);
-const { typeText } = require("../../spec/editor-input");
+const { typeText, deleteText } = require("../../spec/editor-input");
 
 describe("Autocomplete syntax request lifetime", () => {
   let editor, manager, registration, release, epoch, mode;
@@ -54,6 +54,91 @@ describe("Autocomplete syntax request lifetime", () => {
       legacyPrefix: "c",
     });
   }
+
+  async function useWorker(t) {
+    const registry = lumine.grammars;
+    const previous = registry.syntaxExecution;
+    const service = registry.syntaxWorkerService;
+    registry.syntaxExecution = "worker";
+    t.after(() => {
+      if (registry.syntaxWorkerService !== service) {
+        registry.syntaxWorkerService?.dispose();
+        registry.syntaxWorkerService = service;
+      }
+      registry.syntaxExecution = previous;
+    });
+    editor.setGrammar(registry.nullGrammar);
+    registry.assignLanguageMode(editor.getBuffer(), "source.js");
+    await editor.whenGrammarSettled();
+    assert.equal(editor.getBuffer().getLanguageMode().asynchronousSyntax, true);
+  }
+
+  it("tracks a growing and shrinking word while syntax is pending without publishing old edits", async (t) => {
+    await useWorker(t);
+    const first = suggestions();
+    release([{ text: "console" }, { text: "constant" }]);
+    await first;
+    const list = manager.suggestionList;
+    const view = list.suggestionListElement;
+    await globalThis.waitForFrames(
+      () => view.element.isConnected && !view.element.hasAttribute("data-render-pending"),
+    );
+    const original = list.getSelectedItem();
+    const row = view.selectedLi;
+    const requests = [];
+    t.mock.method(editor, "getScopeDescriptorsForBufferPositions", (_points, { signal }) => {
+      const { promise, resolve } = Promise.withResolvers();
+      requests.push({ signal, resolve });
+      return promise;
+    });
+    const publish = t.mock.method(list, "changeItems");
+    try {
+      for (const prefix of ["co", "con", "co", "c"]) {
+        if (prefix.length > editor.getText().length) await typeText(editor, prefix.at(-1));
+        else await deleteText(editor);
+        assert.equal(editor.getText(), prefix);
+        assert.ok(row === view.selectedLi && row.isConnected, "retain the original selection");
+        assert.equal(row.querySelector(".character-match").textContent, prefix);
+        assert.equal(view.ol.children[1].querySelector(".character-match").textContent, prefix);
+        assert.ok(list.getSelectedItem() === original, "keep the old request identity");
+        assert.equal(original.replacementPrefix, "c");
+      }
+      assert.equal(publish.mock.callCount(), 0);
+      assert.equal(requests.length, 4);
+      assert.equal(await manager.confirm(original), false);
+      assert.equal(editor.getText(), "c");
+    } finally {
+      manager.cancelSuggestions();
+      for (const { resolve } of requests) resolve(null);
+    }
+    assert.ok(requests.every(({ signal }) => signal.aborted));
+  });
+
+  it("leaves provider highlights alone and discards a pending write after closing", async (t) => {
+    await useWorker(t);
+    const first = suggestions();
+    release([{ text: "console", characterMatchIndices: [2] }]);
+    await first;
+    const list = manager.suggestionList;
+    const view = list.suggestionListElement;
+    await globalThis.waitForFrames(
+      () => view.element.isConnected && !view.element.hasAttribute("data-render-pending"),
+    );
+    const pending = Promise.withResolvers();
+    t.mock.method(editor, "getScopeDescriptorsForBufferPositions", () => pending.promise);
+    await typeText(editor, "o");
+    assert.equal(view.selectedLi.querySelector(".character-match").textContent, "n");
+    const writes = [];
+    const write = t.mock.method(lumine.views, "updateDocument", (fn) => writes.push(fn));
+    await typeText(editor, "n");
+    write.mock.restore();
+    manager.cancelSuggestions();
+    const render = t.mock.method(view, "renderWord");
+    for (const fn of writes) fn();
+    pending.resolve(null);
+    assert.equal(render.mock.callCount(), 0);
+    assert.equal(list.isActive(), false);
+  });
 
   it("never invokes a provider or reads a prefix for None, and resumes with a grammar", async () => {
     const grammar = editor.getGrammar();
