@@ -269,6 +269,21 @@ describe("when the type option has a space in it", () =>
     assert.equal(items[1].querySelector(".icon").className, "icon another ~ function");
   }));
 
+it("keeps suggestions and icon types with mixed HTML class separators", async () => {
+  provider.getSuggestions = () => [
+    { text: "ab", className: "  custom\tlocal\ncustom  ", type: "remote\noperation" },
+    { text: "abc", className: "one\u00a0token", type: "\tvariant\fmethod" },
+  ];
+  typeText(editor, "a");
+  await waitForAutocomplete(editor);
+  const items = editorView.querySelectorAll(".autocomplete li");
+  assert.equal(items.length, 2);
+  assert.ok(items[0].matches(".selected.custom.local"));
+  assert.ok(items[0].querySelector(".icon.remote.operation"));
+  assert.ok(items[1].classList.contains("one\u00a0token"));
+  assert.ok(items[1].querySelector(".icon.variant.method"));
+});
+
 describe("when the className option has a space in it", () =>
   it("does not display empty suggestions", async () => {
     provider.getSuggestions = () => [
